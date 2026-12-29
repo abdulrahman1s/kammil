@@ -2,7 +2,7 @@ use std::{cell::Cell, rc::Rc};
 
 use adw::prelude::*;
 use gtk::glib;
-use jiff::{Zoned, civil::Date};
+use jiff::{ZonedDateTime, civil::Date};
 use kammil_core::stats::{Bar, Group, Metric, Stats, Summary};
 
 use crate::{chart::Chart, store::Store, ui};
@@ -88,7 +88,7 @@ pub fn page(store: &Store) -> gtk::Widget {
                     return;
                 }
             };
-            let day = Zoned::now().date();
+            let day = ZonedDateTime::now().date();
             let state = (stats, day, choice.get());
             if shown.borrow().as_ref() == Some(&state) {
                 return;

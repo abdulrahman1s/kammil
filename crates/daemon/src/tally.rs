@@ -3,7 +3,7 @@
 use std::{sync::mpsc, thread, time::Duration};
 
 use anyhow::Result;
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use kammil_core::stats::{Counts, Stats};
 use tracing::warn;
 
@@ -17,7 +17,7 @@ impl Tally {
         let (send, queue) = mpsc::channel::<Counts>();
         thread::Builder::new().name("tally".into()).spawn(move || {
             while let Ok(mut counts) = queue.recv() {
-                let day = Zoned::now().date();
+                let day = ZonedDateTime::now().date();
                 thread::sleep(PATIENCE);
                 queue.try_iter().for_each(|more| counts += more);
                 // Read each time, as the settings app may have cleared it. A
