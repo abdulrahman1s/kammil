@@ -6,9 +6,15 @@ shots=${SHOTS:-$work}
 failed=0
 check() { local name=$1; shift; if "$@"; then echo "ok   $name"; else echo "FAIL $name"; failed=1; fi; }
 bus="unix:path=$rt/bus"
-# Its default settings are in /etc, which only some machines have.
-conf=$(dirname "$(realpath "$(command -v dbus-daemon)")")/../share/dbus-1/session.conf
-inner dbus-daemon --config-file="$conf" --nofork --address="$bus" 2> "$work/bus.log" &
+# The usual settings of a bus would start desktop services of this machine.
+cat > "$work/bus.conf" <<C
+<busconfig>
+  <type>session</type>
+  <listen>$bus</listen>
+  <policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy>
+</busconfig>
+C
+inner dbus-daemon --config-file="$work/bus.conf" --nofork 2> "$work/bus.log" &
 wait_for 5 test -S "$rt/bus"
 on_bus() { inner env DBUS_SESSION_BUS_ADDRESS="$bus" "$@"; }
 name=io.github.abdulrahman1s.Kammil
@@ -53,7 +59,7 @@ grep "typing history" "$work/daemon.log"
 check "nothing written is logged" sh -c "! grep -q Hello '$work/daemon.log'"
 
 for page in ${PAGES:-setup general personalization shortcuts apps statistics about}; do
-  on_bus env ADW_DEBUG_COLOR_SCHEME=${SCHEME:-prefer-dark} "$bin/kammil-app" $page 2> "$work/app-$page.log" & app=$!
+  on_bus env GTK_A11Y=none ADW_DEBUG_COLOR_SCHEME=${SCHEME:-prefer-dark} "$bin/kammil-app" $page 2> "$work/app-$page.log" & app=$!
   wait_for 10 sh -c "NIRI_SOCKET='$niri_socket' niri msg windows | grep -q Kammil.Settings"
   sleep 1.6
   inner grim "$shots/$page.png"

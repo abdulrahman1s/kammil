@@ -188,8 +188,9 @@ impl Llama {
         // SAFETY: only makes one system call.
         unsafe {
             command.pre_exec(|| {
-                // Also when we are killed ourselves.
-                rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::TERM))?;
+                // Also when we end in any other way. It has nothing to save, and
+                // can take very long to stop when only asked to.
+                rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::KILL))?;
                 Ok(())
             });
         }

@@ -10,6 +10,8 @@ StartLimitBurst=5
 
 [Service]
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
+# llama-server can take long to stop and has nothing to save.
+KillMode=mixed
 ExecStart=/usr/bin/kammil-daemon
 Restart=on-failure
 RestartSec=2

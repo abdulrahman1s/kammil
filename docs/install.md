@@ -24,8 +24,7 @@ Older versions, such as Ubuntu 24.04 and Debian 12, have a libadwaita that is to
 old (1.6 is needed).
 
 Download it from the [releases](https://github.com/abdulrahman1s/kammil/releases)
-page, or with the [GitHub CLI](https://cli.github.com). While the repository is
-private, this needs `gh auth login` with an account that can see it.
+page, or with the [GitHub CLI](https://cli.github.com) as below.
 
 **Debian and Ubuntu**
 
@@ -110,7 +109,7 @@ API keys and the typing history need a keyring, such as `gnome-keyring`.
 
 ```nix
 {
-  inputs.kammil.url = "git+ssh://git@github.com/abdulrahman1s/kammil";
+  inputs.kammil.url = "github:abdulrahman1s/kammil";
 
   outputs = { nixpkgs, kammil, ... }: {
     nixosConfigurations.my-pc = nixpkgs.lib.nixosSystem {

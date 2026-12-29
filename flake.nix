@@ -9,6 +9,7 @@
     let
       inherit (nixpkgs) lib;
       pkgs = nixpkgs.legacyPackages.x86_64-linux;
+      schemas = p: "${p}/share/gsettings-schemas/${p.name}";
       libs = with pkgs; [ wayland libxkbcommon cairo pango glib gtk4 libadwaita ];
 
       # Builds x86-64 binaries on an ARM machine (scripts/bb): a native rustc,
@@ -93,7 +94,7 @@
           sway-unwrapped niri grim jq
         ];
         shellHook = ''
-          export XDG_DATA_DIRS=${pkgs.adwaita-icon-theme}/share:''${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
+          export XDG_DATA_DIRS=${pkgs.adwaita-icon-theme}/share:${schemas pkgs.gtk4}:${schemas pkgs.gsettings-desktop-schemas}:''${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
         '';
         # For the desktop tests with SOFTWARE=1.
         KAMMIL_MESA = "${pkgs.mesa}";
