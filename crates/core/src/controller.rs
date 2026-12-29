@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use crate::{
-    aids::{Aid, Kind, finished_word, selected_word},
+    aids::{Aid, Kind, emoji, finished_word, selected_word},
     text::{appended, first_word},
 };
 
@@ -109,6 +109,10 @@ pub struct Controller {
     /// report it once more before it has handled the insertion.
     stale: Option<String>,
     paused_until: Option<Instant>,
+    /// Something was typed since this field got the keyboard.
+    writing: bool,
+    /// The next change comes from Ctrl+V.
+    pasting: bool,
 }
 
 impl Controller {
@@ -132,6 +136,8 @@ impl Controller {
             self.field = None;
             self.stale = None;
             self.paused_until = None;
+            self.writing = false;
+            self.pasting = false;
             self.drop_hint(&mut actions);
             return actions;
         };
@@ -169,8 +175,21 @@ impl Controller {
 
         self.stale = None;
         self.drop_hint(&mut actions);
+        let pasted = std::mem::take(&mut self.pasting);
+        let wrote = !pasted && old.is_some_and(|old| writes(&old, &new));
+        self.writing |= wrote;
+        // Somebody who reads, copies, pastes, erases or moves around in a text
+        // needs no help. A selected word may be about to be copied, unless it
+        // is in a text that is being written.
+        let help = if new.selected.is_empty() {
+            wrote || (!pasted && self.writing && emoji(&new.before).is_some())
+        } else {
+            self.writing
+        };
         self.field = Some(new);
-        self.request(now, &mut actions);
+        if help {
+            self.request(now, &mut actions);
+        }
         actions
     }
 
@@ -239,6 +258,7 @@ impl Controller {
     /// not after an accepted hint).
     fn on_other_key(&mut self, key: Key) -> Response {
         let mut actions = Vec::new();
+        self.pasting = key.mods.ctrl && key.sym == u32::from(b'v') || key.mods.shift && key.sym == 0xff63;
         if edits(key) {
             self.drop_hint(&mut actions);
         }
@@ -319,11 +339,27 @@ const ACCEPT_ALL: Key = Key { sym: 0xfe20, mods: Mods { ctrl: false, alt: false,
 const UP: u32 = 0xff52;
 const DOWN: u32 = 0xff54;
 
-/// Enter, Backspace, Delete, the keys that move the caret, and Ctrl with
-/// A, V, X, Y or Z. Not Ctrl+S: a hint would not come back by itself.
+/// Whether the change from one field to the other looks like typing. A paste
+/// comes in one piece; so do a few letters if the app is slow.
+fn writes(old: &Field, new: &Field) -> bool {
+    let Some(typed) = appended(&old.before, &new.before).filter(|_| new.selected.is_empty()) else { return false };
+    if old.after != new.after {
+        // Apps may report only a part of a long text, which then moves along.
+        let alike = |a: &str, b: &str| a.starts_with(b) || b.starts_with(a);
+        let moved_over = old.after.strip_prefix(typed).is_some_and(|rest| alike(rest, &new.after));
+        if moved_over || !alike(&old.after, &new.after) {
+            return false;
+        }
+    }
+    let letters = typed.chars().count();
+    (1..=4).contains(&letters) || (letters <= 12 && letters > 0 && !typed.trim().contains(char::is_whitespace))
+}
+
+/// Enter, Backspace, Delete, Insert, the keys that move the caret, and Ctrl with
+/// A, C, V, X, Y or Z. Not Ctrl+S: a hint would not come back by itself.
 fn edits(key: Key) -> bool {
-    matches!(key.sym, 0xff08 | 0xff0d | 0xff50..=0xff57 | 0xff8d | 0xff95..=0xff9f | 0xffff)
-        || (key.mods.ctrl && b"avxyz".iter().any(|c| key.sym == u32::from(*c)))
+    matches!(key.sym, 0xff08 | 0xff63 | 0xff0d | 0xff50..=0xff57 | 0xff8d | 0xff95..=0xff9f | 0xffff)
+        || (key.mods.ctrl && b"acvxyz".iter().any(|c| key.sym == u32::from(*c)))
 }
 
 /// 0 for the key 1, and so on; also on the number pad and in Arabic.
@@ -349,6 +385,9 @@ mod tests {
     /// A controller showing `hint` after `before`.
     fn showing(before: &str, hint: &str) -> Controller {
         let mut c = Controller::default();
+        let mut start = before.to_owned();
+        start.pop();
+        assert_eq!(c.on_field(field(&start), Instant::now()), []);
         let actions = c.on_field(field(before), Instant::now());
         let Some(Action::Request { id, .. }) = actions.last() else { panic!("{actions:?}") };
         assert_eq!(c.on_completion(*id, hint), [Action::Show(hint.into())]);
@@ -429,6 +468,46 @@ mod tests {
     }
 
     #[test]
+    fn help_only_while_writing() {
+        let now = Instant::now();
+        let asks = |c: &mut Controller, field: Option<Field>| {
+            c.on_field(field, now).iter().any(|a| matches!(a, Action::Request { .. }))
+        };
+        let mut c = Controller::default();
+        assert!(!asks(&mut c, field("A text that was there")), "opened");
+        let inside = |selected: &str, after: &str| {
+            Some(Field { before: "A text".into(), selected: selected.into(), after: after.into(), secure: false })
+        };
+        assert!(!asks(&mut c, inside("", " that was there")), "clicked into");
+        assert!(!asks(&mut c, inside(" that", " was there")), "selected to copy");
+        assert!(!asks(&mut c, field("A text that was there")), "back at the end");
+        assert!(!asks(&mut c, field("A text that was there with a pasted sentence")), "pasted");
+        assert!(!asks(&mut c, field("A text that was there with")), "erased");
+        assert!(asks(&mut c, field("A text that was there with ")), "written");
+        assert!(asks(&mut c, field("A text that was there with several")), "an app that is slow");
+        let selected = Field { before: "A text ".into(), selected: "that".into(), after: " was".into(), secure: false };
+        assert!(asks(&mut c, Some(selected)), "another word for one in this text");
+        c.on_field(None, now);
+        assert!(!asks(&mut c, inside(" that", " was there")), "another day");
+        c.on_field(inside("", "s"), now);
+        assert!(!asks(&mut c, field("A texts")), "moved over a letter");
+        assert!(asks(&mut c, field("A textss")), "typed the same letter");
+        // A link is long, and has no spaces.
+        c.on_field(field("see "), now);
+        assert!(!asks(&mut c, field("see https://example.org/page")));
+    }
+
+    #[test]
+    fn a_short_paste_with_the_keyboard() {
+        let now = Instant::now();
+        let mut c = showing("Thanks", " for the reply");
+        let paste = Key { sym: 0x76, mods: Mods { ctrl: true, ..Default::default() } };
+        c.on_key(paste, now);
+        assert_eq!(c.on_field(field("Thanks bro"), now), []);
+        assert!(matches!(c.on_field(field("Thanks bro,"), now)[..], [Action::Request { .. }]));
+    }
+
+    #[test]
     fn escape_pauses_the_field() {
         let now = Instant::now();
         let mut c = showing("Thanks", " for");
@@ -458,6 +537,7 @@ mod tests {
     fn an_emoji_replaces_its_shortcode() {
         let now = Instant::now();
         let mut c = Controller::default();
+        c.on_field(field("Nice :tad"), now);
         c.on_field(field("Nice :tada"), now);
         let aid = emoji("Nice :tada").unwrap();
         assert_eq!(c.on_aid(1, aid.clone()), [Action::Offer(aid)]);
@@ -474,11 +554,11 @@ mod tests {
     #[test]
     fn a_number_picks_a_word() {
         let now = Instant::now();
-        let mut c = Controller::default();
+        let mut c = showing("a good day", " out");
         let selected =
             Field { before: "a ".into(), selected: "good".into(), after: " day".into(), ..Default::default() };
-        assert!(matches!(&c.on_field(Some(selected), now)[..], [Action::Request { id: 1, .. }]));
-        c.on_aid(1, words("good", &["nice", "fine"]));
+        assert!(matches!(&c.on_field(Some(selected), now)[..], [.., Action::Request { id: 2, .. }]));
+        c.on_aid(2, words("good", &["nice", "fine"]));
         assert_eq!(c.on_key(key(0x33), now), Response::default());
         assert!(matches!(&c.on_key(key(DOWN), now).actions[..], [Action::Offer(aid)] if aid.selected == 1));
         let r = c.on_key(key(0x31), now);

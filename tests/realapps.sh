@@ -48,14 +48,18 @@ vkey '<Tab>'; expect "Tab takes a word" "${f}Hello and"
 vkey ' mor'; vkey '<Tab>'; expect "a hint typed along, then taken" "${f}Hello and more"
 vkey '<Backspace><Backspace>'; expect "Backspace" "${f}Hello and mo"
 inner grim "$shots/app-$app-erased.png"
-# Firefox does not report Backspace after Tab, so there is no hint until the next letter.
+# Erasing brings no hint, the next letter does.
 vkey 'r'; vkey '`'; expect "everything" "${f}Hello and mor and more words"
 vkey '<Esc>' ' ok<Shift+Left><Shift+Left>'; expect "after Esc" "${f}Hello and mor and more words ok"
 if [ "$app" != editor ]; then
   # From field to field. The page keeps Tab for that, as no hint shows now.
   vkey '<Right><Tab>'; sleep 5; vkey 'Rich'; vkey '<Tab>'; expect "formatted text" "e:Rich and"
-  vkey '<Esc>'; vkey '<Tab>'; vkey 'hunter2'; expect "a password" "p:hunter2"
+  hints() { grep -c 'hint shown' "$work/daemon.log"; }
+  vkey '<Esc>'; vkey '<Tab>'; n=$(hints); vkey 'hunter2'; expect "a password" "p:hunter2"
   tail -n 30 "$work/daemon.log" | grep -q 'secure=true' && echo "ok   is recognised as one" || { echo "FAIL password not recognised"; failed=1; }
+  [ "$(hints)" = "$n" ] && echo "ok   and gets no hint" || { echo "FAIL a hint for a password"; failed=1; }
+  vkey '<Tab>'; n=$(hints); vkey 'omar'; expect "an e-mail address" "m:omar"
+  [ "$(hints)" = "$n" ] && echo "ok   needs no hint" || { echo "FAIL a hint for an e-mail address"; failed=1; }
 fi
 [ $failed = 0 ] || grep -E 'field|caret' "$work/daemon.log" | cut -d' ' -f4- | tail -12
 exit $failed

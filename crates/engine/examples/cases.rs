@@ -140,6 +140,8 @@ async fn main() -> Result<()> {
         let place = Place { app_id: &case.app, title: &case.title };
 
         let mut controller = Controller::default();
+        let start = Field { before: case.before.clone(), after: case.after.clone(), ..Default::default() };
+        controller.on_field(Some(start), Instant::now());
         let mut wrong = Vec::new();
         let (mut hints, mut saved) = (0, 0);
         let mut taken_to = 0; // up to here Tab would have written

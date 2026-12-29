@@ -59,6 +59,8 @@ const GRAB_LINGER: Duration = Duration::from_millis(300);
 
 /// `content_purpose` values that are never read: password and pin.
 const SECURE_PURPOSES: [u32; 2] = [8, 9];
+/// Fields for free text; no help with numbers, addresses, dates or a terminal.
+const TEXT_PURPOSES: [u32; 2] = [0, 1];
 /// `content_hint` bits for hidden text and sensitive data.
 const SECURE_HINTS: u32 = 0x40 | 0x80;
 
@@ -120,14 +122,16 @@ impl State {
     fn update(&mut self, qh: &QueueHandle<Self>) -> Result<()> {
         let allowed = self.allowed();
         self.status.set(|s| s.allowed = allowed);
-        let field = (self.pending.active && allowed).then(|| {
+        let secure = SECURE_PURPOSES.contains(&self.pending.purpose) || self.pending.hint & SECURE_HINTS != 0;
+        let text = secure || TEXT_PURPOSES.contains(&self.pending.purpose);
+        let field = (self.pending.active && allowed && text).then(|| {
             let (text, cursor, anchor) = self.pending.text.clone().unwrap_or_default();
             let (from, to) = (cursor.min(anchor), cursor.max(anchor));
             Field {
                 before: text.get(..from).unwrap_or_default().to_owned(),
                 after: text.get(to..).unwrap_or_default().to_owned(),
                 selected: text.get(from..to).unwrap_or_default().to_owned(),
-                secure: SECURE_PURPOSES.contains(&self.pending.purpose) || self.pending.hint & SECURE_HINTS != 0,
+                secure,
             }
         });
         debug!(

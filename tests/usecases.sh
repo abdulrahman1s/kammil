@@ -21,9 +21,12 @@ no_hint() { # NAME KEYS...: these keys bring none
   local name=$1 n; shift; sleep 0.3; n=$(hints); vkey "$@"; sleep 0.5
   [ "$(hints)" = "$n" ] && ok "$name" || bad "$name"
 }
+focused() { inner niri msg --json focused-window | jq '.id // 0'; }
 open_window() { # KIND FILE
+  local last; last=$(focused)
   inner "$bin/textwin" "$1" "$2" 2>> "$work/textwin.log" & window=$!
   wait_for 10 test -e "$2"
+  for _ in $(seq 100); do [ "$(focused)" != "$last" ] && break; sleep 0.05; done; sleep 0.3
   wait_for 10 sh -c "tail -n 3 '$work/daemon.log' | grep -q 'active=true'"
 }
 
@@ -94,6 +97,16 @@ no_hint "sends hints away" '<Esc>' ', thanks'
 vkey '<Tab>'; expect "and Tab is Tab again" "Dear Omar, thanks	"
 sleep 5
 next_hint "for five seconds" 'for'
+
+# Only writing brings hints.
+vkey '<Ctrl+a>' 'Meet me at the station'; sleep 0.3
+no_hint "none for selecting, copying and moving" '<Ctrl+a>' '<Ctrl+c>' '<Right>' '<Left><Right>'
+no_hint "none for pasting" '<Ctrl+v>'
+expect "but the text is there" "Meet me at the stationMeet me at the station"
+no_hint "none for erasing" '<Backspace><Backspace>'
+no_hint "none for undoing" '<Ctrl+z><Ctrl+z>'
+next_hint "and one for the next letter" ' a'
+vkey '<Tab>'; sleep 0.2
 
 open_window view "$work/second"; first=$(cat "$work/text")
 next_hint "another window" 'Here'

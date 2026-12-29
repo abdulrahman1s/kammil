@@ -30,6 +30,6 @@ sleep 0.4; got=$(cat "$work/text"); rest=${got#I will receive it 🎉 }
 vkey '<Ctrl+a>' '<Backspace>'; sleep 0.2
 vkey 'a good day'; sleep 0.2; vkey '<Ctrl+Left>'; sleep 0.1; vkey '<Left>'; sleep 0.1; vkey '<Ctrl+Shift+Left>'; sleep 0.7; shot words
 vkey '2'; expect "a number swaps the selected word" "a second day"
-vkey '<End>'; vkey '<Ctrl+Left>'; sleep 0.1; vkey '<Left>'; sleep 0.3; shot inside
-vkey '<Tab>'; expect "a hint inside a line" "a second and day"
+vkey '<End>'; vkey '<Ctrl+Left>'; sleep 0.1; vkey '<Left>'; sleep 0.3; vkey 's'; sleep 0.3; shot inside
+vkey '<Tab>'; expect "a hint inside a line" "a seconds and day"
 exit $failed

@@ -74,6 +74,10 @@ be changed in the settings.
 Kammil is a Wayland input method, so apps need no plugin, but they have to
 support Wayland text input.
 
+Hints come only while you write. Copying, pasting, erasing, selecting or moving
+around in a text brings none, and neither do fields for passwords, e-mail
+addresses, numbers and dates.
+
 | App | Works |
 |---|---|
 | GTK 4 apps, GNOME Text Editor | yes |
