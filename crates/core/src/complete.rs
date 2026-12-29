@@ -9,8 +9,10 @@ pub struct Prompt {
     pub after: String,
     /// The window that the text is in.
     pub title: Option<String>,
-    /// Notes for the model: similar earlier writing and instructions.
-    pub notes: Vec<String>,
+    /// Similar earlier writing.
+    pub examples: Vec<String>,
+    /// What the user wants the model to know and do.
+    pub instructions: Vec<String>,
 }
 
 /// Comes before Arabic text. Without it, a model may go on in English, or
@@ -38,6 +40,21 @@ fn repeats_heading(prompt: &Prompt, hint: &str) -> bool {
         })
     };
     said.contains("النص التالي رسالة") || prompt.title.as_ref().is_some_and(quoted)
+}
+
+/// Says a direction to the model, such as "British spelling, friendly tone".
+/// What users say about themselves is there to be used: "I teach in Cairo".
+fn says_direction(prompt: &Prompt, hint: &str) -> bool {
+    const PERSON: [&str; 14] =
+        ["i", "i'm", "i’m", "i've", "am", "my", "me", "we", "our", "انا", "أنا", "اسمي", "اسمى", "إسمي"];
+    let said = bare(hint);
+    let sentences = prompt.instructions.iter().flat_map(|text| text.split(['.', '!', '?', '؟', '\n']));
+    sentences.map(bare).filter(|s| s.len() >= 2 && !s.iter().any(|w| PERSON.contains(&w.as_str()))).any(|sentence| {
+        let run = sentence.len().min(4);
+        let written = bare(&prompt.before);
+        let new = |words: &[String]| !written.windows(run).any(|w| w == words);
+        sentence.windows(run).any(|words| new(words) && said.windows(run).any(|w| w == words))
+    })
 }
 
 /// The words without signs around them, to compare them.
@@ -86,7 +103,9 @@ fn without_addresses<'a>(text: &'a str, before: &str) -> &'a str {
 /// left out and returned separately: the answer has to begin with it.
 pub fn document(prompt: &Prompt) -> (String, &str) {
     let mut text = String::new();
-    for note in prompt.notes.iter().chain([&heading(prompt)]).filter(|n| !n.trim().is_empty()) {
+    for note in
+        prompt.examples.iter().chain(&prompt.instructions).chain([&heading(prompt)]).filter(|n| !n.trim().is_empty())
+    {
         text.push_str(note.trim());
         text.push_str("\n\n");
     }
@@ -138,6 +157,7 @@ pub fn hint(prompt: &Prompt, raw: &str, typed: &str, cut_off: bool) -> Option<St
         || loops(&words)
         || echoes(&words, &prompt.before)
         || repeats_heading(prompt, &text)
+        || says_direction(prompt, &text)
     {
         return None;
     }
@@ -254,7 +274,7 @@ mod tests {
 
     #[test]
     fn notes_come_first() {
-        let p = Prompt { notes: vec!["App: Mail".into(), " ".into()], ..at("Hi", "") };
+        let p = Prompt { instructions: vec!["App: Mail".into(), " ".into()], ..at("Hi", "") };
         assert_eq!(document(&p), ("App: Mail\n\n".into(), "Hi"));
     }
 
@@ -310,6 +330,17 @@ mod tests {
         assert_eq!(said("شكرا.", &format!(" {ARABIC}")), None);
         assert_eq!(said("The app", " has a “New” button").as_deref(), Some(" has a “New” button"));
         assert_eq!(said("Please open a", " new issue on Brave").as_deref(), Some(" new issue on Brave"));
+    }
+
+    #[test]
+    fn directions_are_for_the_model_and_facts_for_the_text() {
+        let instructions = vec!["My name is Khaled. I am a teacher in Cairo. British spelling, friendly tone.".into()];
+        let said = |before: &str, raw: &str| {
+            hint(&Prompt { instructions: instructions.clone(), ..at(before, "") }, raw, "", false)
+        };
+        assert_eq!(said("Hello.", " I am a British spelling, friendly tone."), None);
+        assert_eq!(said("Hello, I", " am a teacher in Cairo.").as_deref(), Some(" am a teacher in Cairo."));
+        assert_eq!(said("I like the", " British spelling").as_deref(), Some(" British spelling"));
     }
 
     #[test]

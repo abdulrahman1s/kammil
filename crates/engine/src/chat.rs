@@ -86,7 +86,7 @@ impl Chat {
 
 pub(crate) fn question(prompt: &Prompt) -> String {
     let mut text = String::new();
-    for note in &prompt.notes {
+    for note in prompt.examples.iter().chain(&prompt.instructions) {
         text.push_str(&format!("<note>{note}</note>\n"));
     }
     if let Some(title) = &prompt.title {

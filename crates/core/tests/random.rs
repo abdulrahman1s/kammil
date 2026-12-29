@@ -108,7 +108,8 @@ fn hints_are_short_single_lines_from_the_answer() {
         let prompt = Prompt {
             before: random.text(12),
             after: random.text(4),
-            notes: vec![random.text(3)],
+            examples: vec![random.text(3)],
+            instructions: vec![random.text(3)],
             title: Some(random.text(3)),
         };
         let (text, typed) = document(&prompt);

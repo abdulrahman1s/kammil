@@ -20,23 +20,21 @@ pub fn uses_history(config: &Config) -> bool {
 /// `examples` are similar earlier writing. Everything is left out that the
 /// settings do not allow for the chosen service.
 pub fn prompt(config: &Config, place: Place, examples: &[String], field: Field) -> Prompt {
-    let mut notes = Vec::new();
-    if uses_history(config) {
-        notes.extend_from_slice(examples);
-    }
+    let examples = if uses_history(config) { examples.to_vec() } else { Vec::new() };
+    let mut instructions = Vec::new();
     // Where the instructions are written, a model would see them twice and
     // begin to repeat them.
     if place.app_id != SETTINGS {
-        notes.push(config.instructions.clone());
+        instructions.push(config.instructions.clone());
         if let Some(app) = config.apps.get(place.app_id) {
-            notes.push(app.instructions.clone());
+            instructions.push(app.instructions.clone());
         }
     }
     let title = place.title.trim();
     let wanted = config.context.window && (!config.ai.service.is_cloud() || config.context.cloud_window);
     let title = (wanted && !title.is_empty() && !names_text(title, &field.before)).then(|| title.to_owned());
-    notes.retain(|note| !note.trim().is_empty());
-    Prompt { before: field.before, after: field.after, title, notes }
+    instructions.retain(|text| !text.trim().is_empty());
+    Prompt { before: field.before, after: field.after, title, examples, instructions }
 }
 
 /// Some editors make the title from the first line of the text.
@@ -67,7 +65,7 @@ mod tests {
     fn notes(config: &Config, place: Place, before: &str) -> String {
         let field = Field { before: before.into(), ..Default::default() };
         let prompt = prompt(config, place, &["see you at the gym".into()], field);
-        format!("{}\n{}", prompt.notes.join("\n"), prompt.title.unwrap_or_default())
+        [prompt.examples, prompt.instructions, prompt.title.into_iter().collect()].concat().join("\n")
     }
 
     #[test]
