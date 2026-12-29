@@ -78,8 +78,9 @@ jobs:
           chmod +x rustup-init
           ./rustup-init -y --no-modify-path --profile minimal --default-toolchain "$RUST"
           get nfpm.tar.gz "https://github.com/goreleaser/nfpm/releases/download/v$NFPM/nfpm_${NFPM}_Linux_x86_64.tar.gz" "$NFPM_SHA256"
-          tar -xzf nfpm.tar.gz -C "$HOME/.cargo/bin" nfpm
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          tar -xzf nfpm.tar.gz -C /usr/bin nfpm
+          # GITHUB_PATH would replace the PATH of an image that does not set one.
+          ln -s "$HOME"/.cargo/bin/* /usr/bin/
       - name: Cache compiled dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

@@ -233,9 +233,15 @@ impl State {
         if let Some(app) = config.apps.get(&self.window.app_id) {
             notes.push(app.instructions.clone());
         }
-        if config.context.window && (!config.ai.service.is_cloud() || config.context.cloud_window) {
-            notes.push(self.window.title.clone());
-        }
+        let title = self.window.title.trim();
+        let wanted = config.context.window && (!config.ai.service.is_cloud() || config.context.cloud_window);
+        // On its own, a title is something that a model likes to repeat. With
+        // nothing at all, it continues some web page.
+        notes.push(if wanted && !title.is_empty() && !names_text(title, &field.before) {
+            format!("What follows was typed into the window “{title}”.")
+        } else {
+            "What follows is a message that somebody is typing.".to_owned()
+        });
         notes.retain(|note| !note.trim().is_empty());
         Prompt { before: field.before, after: field.after, notes }
     }
@@ -361,6 +367,14 @@ impl State {
         }
         Some(left.max(Duration::from_millis(20)))
     }
+}
+
+/// Some editors make the title from the first line of the text.
+fn names_text(title: &str, before: &str) -> bool {
+    before.lines().map(str::trim).filter(|line| !line.is_empty()).any(|line| {
+        let same = title.chars().zip(line.chars()).take_while(|(a, b)| a == b).count();
+        same >= 6 || same == line.chars().count()
+    })
 }
 
 /// Nothing follows the caret on its line.

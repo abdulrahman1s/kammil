@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Records docs/demo.gif with the real AI, in GNOME Text Editor on a private desktop.
+#   nix shell nixpkgs#{wf-recorder,gnome-text-editor,ffmpeg,gifski}
+#   KAMMIL_MODEL=... KAMMIL_LLAMA_SERVER=... nix develop -c docs/record-demo
+out=$(realpath "${1:-docs/demo.gif}")
+cd "$(dirname "$0")/.." && . tests/desktop.sh
+settings="$work/home/.config/glib-2.0/settings"; mkdir -p "$settings"
+cat > "$settings/keyfile" <<'C'
+[org/gnome/TextEditor]
+use-system-font=false
+custom-font='Sans 22'
+restore-session=false
+style-variant='dark'
+show-line-numbers=false
+highlight-current-line=false
+spellcheck=false
+C
+KAMMIL_LOG=debug inner "$bin/kammil-daemon" 2> "$work/daemon.log" &
+wait_for 30 grep -q 'model loaded' "$work/daemon.log"
+inner env GSETTINGS_BACKEND=keyfile GTK_A11Y=none ADW_DEBUG_COLOR_SCHEME=prefer-dark gnome-text-editor --standalone > "$work/app.log" 2>&1 &
+wait_for 20 grep -q active=true "$work/daemon.log"; inner niri msg action set-column-width 960; sleep 1.5
+v() { outer "$bin/vkey" --delay "${pace:-75}" "$@"; }
+inner wf-recorder -y -r 25 -c libx264rgb -p crf=0 -p preset=ultrafast -g "${AREA:-18,66 952x180}" -f "$work/demo.mkv" > "$work/rec.log" 2>&1 &
+sleep 1
+v 'Hi Sara, thank you for '; sleep 1.2
+v '<Tab>'; sleep .7; v '<Tab>'; sleep .9
+v '<Enter>' 'You will recieve '; sleep 1.3; v '<Tab>'; sleep .7
+v 'it tomorrow :tad'; sleep 1.1; v '<Tab>'; sleep .8
+v '<Enter>' '<Alt+l>'; pace=110 v 'hgsghl '; sleep 1; inner grim -g '548,148 420x60' docs/arabic.png; sleep .4; v '<Shift+Tab>'; sleep 1.6
+pkill -INT -P $$ wf-recorder 2>/dev/null; for p in $(ours); do grep -qa wf-recorder "/proc/$p/cmdline" && kill -INT "$p"; done
+sleep 1
+cp "$work/demo.mkv" "${out%.gif}.mkv" 2>/dev/null
+mkdir "$work/frames"; ffmpeg -loglevel error -i "$work/demo.mkv" -vf "fps=15,scale=800:-1:flags=lanczos" "$work/frames/%04d.png"
+gifski --quiet --fps 15 --quality 85 -o "$out" "$work"/frames/*.png
+rm -f "${out%.gif}.mkv"; ls -la "$out"; tail -3 "$work/rec.log"

@@ -63,22 +63,25 @@ impl Sense {
             self.before = before.to_owned();
             return;
         };
-        if first(paragraph(before)).is_none() && !before.starts_with(&self.before) {
-            // It was cleared, and the next letter can turn the line around.
+        let typed = appended(&self.before, before).filter(|typed| !typed.is_empty());
+        // GTK reports the end of a line only along with the first letter after it.
+        let new_line = typed.is_some_and(|typed| typed.contains('\n'));
+        if new_line || paragraph(before).trim().is_empty() {
+            // Each paragraph can have its own direction, often that of its
+            // first letter.
             self.known = None;
             self.moved = 0;
         }
         if (x, y) == (old_x, old_y) {
             return;
         }
-        let typed = appended(&self.before, before).filter(|typed| !typed.is_empty());
-        if let Some(typed) = typed.filter(|_| y == old_y && at_end) {
+        if let Some(typed) = typed.map(paragraph).filter(|_| y == old_y && at_end) {
             let by = x - old_x;
             let letters = typed.chars().count() as i32;
-            if first(paragraph(&self.before)).is_none() && by.abs() > letters * line_height.max(12) * 3 / 2 {
-                // The first letter decided the direction and the line changed sides.
+            let first_letter = new_line || first(paragraph(&self.before)).is_none();
+            if first_letter && by.abs() > letters * line_height.max(12) * 3 / 2 {
+                // It decided the direction and the line changed sides.
                 self.known = first(typed);
-                self.moved = 0;
             } else {
                 // Summed up, as لا is narrower than ل and moves the caret back.
                 self.moved += by;
@@ -88,10 +91,6 @@ impl Sense {
             }
         } else if y != old_y {
             self.moved = 0;
-            if typed.is_some_and(|typed| typed.contains('\n')) {
-                // Each paragraph can have its own direction.
-                self.known = None;
-            }
         }
         self.caret = Some((x, y));
         self.before = before.to_owned();
@@ -148,6 +147,18 @@ mod tests {
             sense.on_field(text, true, (x, 10), 25);
         }
         assert_eq!(sense.direction("h"), Ltr);
+        // A new line, which GTK turns around when the keyboard is switched.
+        for (text, x, y) in [("hi", 90, 10), ("hi\n", 90, 10), ("hi\n", 32, 40), ("hi\n", 958, 40), ("hi\nا", 937, 40)]
+        {
+            sense.on_field(text, true, (x, y), 25);
+        }
+        assert_eq!(sense.direction("hi\nا"), Rtl);
+        // GNOME Text Editor does not mention the line break at first.
+        let mut sense = Sense::default();
+        for (text, x, y) in [("o", 100, 10), ("ok", 111, 10), ("ok", 32, 40), ("ok\nا", 32, 40), ("ok\nا", 946, 40)] {
+            sense.on_field(text, true, (x, y), 25);
+        }
+        assert_eq!(sense.direction("ok\nا"), Rtl);
     }
 
     #[test]

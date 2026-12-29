@@ -103,7 +103,7 @@ impl Typist {
 
 fn main() -> Result<()> {
     let connection = Connection::connect_to_env()?;
-    let (globals, queue) = registry_queue_init::<State>(&connection)?;
+    let (globals, mut queue) = registry_queue_init::<State>(&connection)?;
     let qh = queue.handle();
     let seat: wl_seat::WlSeat = globals.bind(&qh, 1..=1, ())?;
     let manager: ZwpVirtualKeyboardManagerV1 = globals.bind(&qh, 1..=1, ())?;
@@ -117,6 +117,9 @@ fn main() -> Result<()> {
     let mut file = File::from(rustix::fs::memfd_create("keymap", rustix::fs::MemfdFlags::CLOEXEC)?);
     file.write_all(&text)?;
     keyboard.keymap(1, file.as_fd(), text.len() as u32);
+    // A key that comes before the apps know this keyboard would be lost.
+    queue.roundtrip(&mut State)?;
+    sleep(Duration::from_millis(150));
 
     let mut codes = HashMap::new();
     for shift in [true, false] {

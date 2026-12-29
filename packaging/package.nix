@@ -1,4 +1,4 @@
-{ lib, rustPlatform, pkg-config, wrapGAppsHook4, gtk4, libadwaita, libxkbcommon, adwaita-icon-theme }:
+{ lib, rustPlatform, cmake, pkg-config, wrapGAppsHook4, gtk4, libadwaita, libxkbcommon, adwaita-icon-theme }:
 
 rustPlatform.buildRustPackage {
   pname = "kammil";
@@ -11,7 +11,8 @@ rustPlatform.buildRustPackage {
   cargoBuildFlags = [ "-p" "kammil-daemon" "-p" "kammil-app" ];
   doCheck = false; # CI runs the tests
 
-  nativeBuildInputs = [ pkg-config wrapGAppsHook4 ];
+  nativeBuildInputs = [ cmake pkg-config wrapGAppsHook4 ]; # cmake for the TLS library
+  dontUseCmakeConfigure = true;
   buildInputs = [ gtk4 libadwaita libxkbcommon adwaita-icon-theme ];
 
   postInstall = ''
