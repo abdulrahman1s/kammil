@@ -35,7 +35,7 @@ async fn main() -> Result<()> {
 
     let mut times = Vec::new();
     for (before, after) in CASES {
-        let prompt = Prompt { before: (*before).into(), after: (*after).into(), notes: vec![] };
+        let prompt = Prompt { before: (*before).into(), after: (*after).into(), ..Default::default() };
         let start = Instant::now();
         let hint = llama.complete(&prompt).await?;
         let ms = start.elapsed().as_millis();

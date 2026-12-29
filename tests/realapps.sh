@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Real programs, with a fresh profile, in the private desktop.
+#   nix develop .#apps -c tests/realapps.sh firefox|chromium|editor
+cd "$(dirname "$0")/.." && . tests/desktop.sh
+app=$1
+shots=${SHOTS:-$work}
+failed=0
+home=$work/home; mkdir -p "$home"
+title() { inner niri msg --json windows | jq -r '.[].title'; }
+says() { [ "$(title)" = "$1" ]; }
+expect() { # NAME WANTED: the page puts what a field contains into its title
+  local wanted=$2
+  [ "$app" = editor ] || wanted="$2$suffix"
+  if [ "$app" = editor ]; then outer "$bin/vkey" '<Ctrl+s>'; wait_for 3 sh -c "[ \"\$(cat '$home/note.txt')\" = \"\$1\" ]" sh "$2"
+  else wait_for 3 says "$wanted"; fi 2>/dev/null \
+    && echo "ok   $1" || { echo "FAIL $1: wanted '$wanted', got '$([ "$app" = editor ] && cat "$home/note.txt" || title)'"; failed=1; }
+}
+vkey() { outer "$bin/vkey" --delay 60 "$@"; sleep 0.3; }
+
+KAMMIL_LOG=debug KAMMIL_FIXED=" and more words" inner "$bin/kammil-daemon" 2> "$work/daemon.log" &
+wait_for 5 grep -q ready "$work/daemon.log"
+page=file://$PWD/tests/page.html
+open_app() { # FIELD
+  case $app in
+    firefox) mkdir -p "$home/profile"
+      printf 'user_pref("%s", %s);\n' browser.aboutwelcome.enabled false datareporting.policy.dataSubmissionEnabled false \
+        browser.shell.checkDefaultBrowser false app.normandy.enabled false signon.rememberSignons false \
+        toolkit.telemetry.reportingpolicy.firstRun false > "$home/profile/user.js"
+      suffix=" — Mozilla Firefox"
+      inner env MOZ_ENABLE_WAYLAND=1 firefox --no-remote --profile "$home/profile" "$page#$1" ;;
+    chromium) suffix=" - Chromium"
+      inner chromium --user-data-dir="$home/profile" --no-first-run --no-default-browser-check --disable-sync \
+        --password-store=basic --ozone-platform=wayland --enable-wayland-ime --wayland-text-input-version=3 \
+        ${SOFTWARE:+--disable-gpu} "$page#$1" ;;
+    editor) : > "$home/note.txt"; inner gnome-text-editor --standalone "$home/note.txt" ;;
+  esac > "$work/app.log" 2>&1 &
+  wait_for 40 grep -q active=true "$work/daemon.log" || { echo "FAIL $app never had a text field"; tail -5 "$work/app.log"; title; exit 1; }
+  sleep 2
+}
+suffix=
+if [ "$app" = chromium ]; then suffix=" - Chromium"; elif [ "$app" = firefox ]; then suffix=" — Mozilla Firefox"; fi
+
+open_app t
+[ "$app" = editor ] && f= || f=t:
+vkey 'Hello'; inner grim "$shots/app-$app.png"
+vkey '<Tab>'; expect "Tab takes a word" "${f}Hello and"
+vkey ' mor'; vkey '<Tab>'; expect "a hint typed along, then taken" "${f}Hello and more"
+vkey '<Backspace><Backspace>'; expect "Backspace" "${f}Hello and mo"
+vkey '`'; expect "everything" "${f}Hello and mo and more words"
+vkey '<Esc>' ' ok<Shift+Left><Shift+Left>'; expect "after Esc" "${f}Hello and mo and more words ok"
+if [ "$app" != editor ]; then
+  # From field to field. The page keeps Tab for that, as no hint shows now.
+  vkey '<Right><Tab>'; sleep 5; vkey 'Rich'; vkey '<Tab>'; expect "formatted text" "e:Rich and"
+  vkey '<Esc>'; vkey '<Tab>'; vkey 'hunter2'; expect "a password" "p:hunter2"
+  tail -n 30 "$work/daemon.log" | grep -q 'secure=true' && echo "ok   is recognised as one" || { echo "FAIL password not recognised"; failed=1; }
+fi
+[ $failed = 0 ] || grep -E 'field|caret' "$work/daemon.log" | cut -d' ' -f4- | tail -12
+exit $failed

@@ -89,6 +89,9 @@ pub(crate) fn question(prompt: &Prompt) -> String {
     for note in &prompt.notes {
         text.push_str(&format!("<note>{note}</note>\n"));
     }
+    if let Some(title) = &prompt.title {
+        text.push_str(&format!("<window_title>{title}</window_title>\n"));
+    }
     if !prompt.after.trim().is_empty() {
         text.push_str(&format!("<text_after_caret>{}</text_after_caret>\n", prompt.after));
     }

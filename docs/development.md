@@ -22,18 +22,38 @@ flowchart LR
 ```sh
 nix develop                # compiler, libraries and the test desktop
 cargo build
-cargo test                 # unit tests
+cargo test                 # unit tests, and random text and events
 scripts/e2e                # hints, keys, passwords, crashes
 tests/aids.sh              # emoji, corrections, other words
 tests/arabic.sh            # right-to-left and mixed text
 tests/settings.sh          # settings window, statistics, history
 tests/models.sh            # models page, pausing and resuming a download
+tests/usecases.sh local    # two windows, undo, Esc, an AI that crashes
+tests/usecases.sh cloud    # a service that is slow or fails, and what it is sent
+nix develop .#apps -c tests/realapps.sh firefox   # or chromium, editor
 ```
 
 The desktop tests type real keys into a private niri inside a headless Sway and
 leave your own desktop alone. `SOFTWARE=1` runs them without a graphics card, as
 CI does. `scripts/bb` builds on another machine over SSH, and `docs/record-demo`
 records the animation above.
+
+## Use cases
+
+The desktop tests use a made-up AI, so they cannot tell whether hints are any
+good. `tests/cases.toml` can: it describes what people write, where, and with
+which settings. Each text is typed letter by letter with a real model, through
+the same code as in the daemon, and every hint is checked: right language, one
+line, nothing that only the model was told, no made-up links, no repetition. It
+also counts how much typing Tab saves.
+
+```sh
+cargo run --release -p kammil-engine --example cases -- llama-server MODEL.gguf
+```
+
+`--show` prints every hint, and a name runs one case. When a hint looks wrong in
+daily use, add the situation to that file first, then fix it. CI runs them with
+the smallest model.
 
 ## Models
 

@@ -86,6 +86,15 @@
         '';
 
       devShells.aarch64-linux.default = cross;
+      # Programs for tests/realapps.sh.
+      devShells.x86_64-linux.apps = pkgs.mkShell {
+        inputsFrom = [ self.devShells.x86_64-linux.default ];
+        packages = [ pkgs.firefox pkgs.chromium pkgs.gnome-text-editor ];
+        inherit (self.devShells.x86_64-linux.default) KAMMIL_MESA KAMMIL_DICTIONARIES;
+      };
+
+      devShells.x86_64-linux.ai = pkgs.mkShellNoCC { packages = [ pkgs.llama-cpp ]; };
+
       devShells.x86_64-linux.default = pkgs.mkShell {
         nativeBuildInputs = with pkgs; [
           cargo rustc clippy rustfmt pkg-config

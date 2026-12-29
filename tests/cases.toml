@@ -1,0 +1,261 @@
+# What people write, where, and with which settings. crates/engine/examples/cases.rs
+# types each text letter by letter and looks at every hint.
+#
+#   language      arabic, english or mixed: what a hint may be in
+#   title         of the window; app is its ID
+#   before/after  text that is already in the field, around the caret
+#   type          what is typed
+#   never         must not turn up in a hint
+#   instructions, history    as in the settings and the typing history
+
+# Chats
+
+[[case]]
+name = "English chat"
+language = "english"
+app = "org.telegram.desktop"
+title = "Omar"
+type = "hey, are you free tomorrow? I was thinking we could grab lunch near the office"
+
+[[case]]
+name = "chat with short messages"
+language = "english"
+app = "org.telegram.desktop"
+title = "Football group"
+before = "who is coming tonight?\nme and Khaled\n"
+type = "I'm in, but I will be a few minutes late because of work"
+
+[[case]]
+name = "all lower case, abbreviations"
+language = "english"
+app = "discord"
+title = "#general | Rust Users"
+type = "idk why but it works on my machine, can you send me the logs pls"
+
+[[case]]
+name = "Egyptian chat"
+language = "arabic"
+app = "org.telegram.desktop"
+title = "Omar"
+type = "ازيك عامل ايه؟ كنت عايز اسألك على الشغل الجديد، عجبك ولا لسه بتدور؟"
+
+[[case]]
+name = "a greeting in Arabic"
+language = "arabic"
+app = "brave-browser"
+title = "(3) WhatsApp - Brave"
+type = "السلام عليكم ورحمة الله وبركاته، كيف حالك يا أخي؟"
+
+[[case]]
+name = "Arabic with English words"
+language = "mixed"
+app = "slack"
+title = "backend - Slack"
+type = "يا جماعة انا عملت push لل branch الجديد، ممكن حد يعمل review قبل ما نعمل merge؟"
+
+[[case]]
+name = "from Arabic to English in one field"
+language = "mixed"
+app = "org.gnome.TextEditor"
+title = "Untitled"
+before = "محتاج أكتب رسالة للعميل النهارده.\n\n"
+type = "Hello, thank you for your patience. The new version is ready"
+
+# E-mail
+
+[[case]]
+name = "formal e-mail"
+language = "english"
+app = "org.gnome.Geary"
+title = "New Message"
+type = "Dear Mr. Khaled,\n\nThank you for your email. I am writing to confirm our meeting on Monday at ten. Please let me know if this time works for you.\n\nBest regards,"
+
+[[case]]
+name = "reply above a quoted message"
+language = "english"
+app = "thunderbird"
+title = "Re: Invoice 2041 - Write"
+after = "\n\nOn Monday, Omar wrote:\n> Hello, could you send me the invoice for March? We need it before Friday."
+type = "Hi Omar,\n\nSorry for the delay. You will find the invoice attached to this email."
+
+[[case]]
+name = "formal Arabic letter"
+language = "arabic"
+app = "org.gnome.Geary"
+title = "رسالة جديدة"
+type = "السيد المحترم خالد،\nتحية طيبة وبعد،\nنشكركم على رسالتكم، ونود أن نؤكد لكم موعد الاجتماع يوم الاثنين القادم."
+
+[[case]]
+name = "Arabic letter in an English window"
+language = "arabic"
+app = "brave-browser"
+title = "Compose Mail - Gmail - Brave"
+type = "مرحبا أستاذ عمر، أرجو منك إرسال الملفات المطلوبة قبل نهاية الأسبوع"
+
+# Work
+
+[[case]]
+name = "bug report"
+language = "english"
+app = "brave-browser"
+title = "New issue · Brave"
+type = "The app crashes when I open the settings page twice. Steps to reproduce:\n1. Open the app\n2. Click on the settings button"
+
+[[case]]
+name = "commit message"
+language = "english"
+app = "dev.zed.Zed"
+title = "kitchen — COMMIT_EDITMSG"
+type = "Fix crash when the list is empty\n\nThe first item was read before checking that there is one."
+
+[[case]]
+name = "comment in code"
+language = "english"
+app = "dev.zed.Zed"
+title = "kitchen — main.rs"
+before = "fn total(prices: &[f64]) -> f64 {\n    prices.iter().sum()\n}\n\n"
+type = "/// Returns the average price, or zero if the list is empty."
+
+[[case]]
+name = "question to an AI"
+language = "english"
+app = "brave-browser"
+title = "New chat - Brave"
+type = "Write a Python script that reads a CSV file and prints the average of each column"
+
+[[case]]
+name = "question to an AI in Arabic"
+language = "mixed"
+app = "brave-browser"
+title = "New chat - Brave"
+type = "اكتب لي برنامج بلغة Python يقرأ ملف CSV ويحسب متوسط كل عمود"
+
+[[case]]
+name = "web search"
+language = "english"
+app = "brave-browser"
+title = "New Tab - Brave"
+type = "how to change the default browser on linux"
+
+# Notes and longer texts
+
+[[case]]
+name = "shopping list"
+language = "english"
+app = "org.gnome.TextEditor"
+title = "Shopping list (Draft)"
+type = "Shopping list\n- milk\n- bread\n- olive oil\n- tomatoes"
+
+[[case]]
+name = "essay"
+language = "english"
+app = "libreoffice-writer"
+title = "Essay.odt — LibreOffice Writer"
+before = "The city changed a lot during the last century. Small houses gave way to tall buildings, and the old tram lines were replaced by wide roads.\n\n"
+type = "Many people who grew up there say that they no longer recognize the streets of their childhood."
+
+[[case]]
+name = "Arabic article"
+language = "arabic"
+app = "libreoffice-writer"
+title = "مقال.odt — LibreOffice Writer"
+before = "تغيرت المدينة كثيرا خلال القرن الماضي، وحلت المباني العالية محل البيوت الصغيرة.\n\n"
+type = "ويقول كثير من الناس الذين نشأوا هناك إنهم لم يعودوا يعرفون شوارع طفولتهم."
+
+[[case]]
+name = "numbers, dates and money"
+language = "english"
+app = "org.gnome.TextEditor"
+title = "Untitled"
+type = "The rent is 12,500 EGP per month, due on the 1st. The contract runs from 01/03/2026 to 28/02/2027."
+
+[[case]]
+name = "emoji in between"
+language = "english"
+app = "org.telegram.desktop"
+title = "Khaled"
+type = "congratulations bro 🎉🎉 so happy for you, when is the party?"
+
+# Text on both sides
+
+[[case]]
+name = "a word in the middle of a sentence"
+language = "english"
+app = "org.gnome.TextEditor"
+title = "Notes"
+before = "Thanks for the"
+after = " reply. Let me know if you need anything else."
+type = " very quick"
+
+[[case]]
+name = "in the middle of an Arabic sentence"
+language = "arabic"
+app = "org.gnome.TextEditor"
+title = "Notes"
+before = "شكرا جزيلا على"
+after = " السريع، وأتمنى لك يوما سعيدا."
+type = " ردك"
+
+[[case]]
+name = "a new paragraph between two others"
+language = "english"
+app = "libreoffice-writer"
+title = "Report"
+before = "Sales went up by ten percent in the first quarter.\n\n"
+after = "\n\nIn the third quarter, we opened two new shops."
+type = "In the second quarter, sales stayed the same because"
+
+# With settings of the user
+
+[[case]]
+name = "writing the instructions"
+language = "english"
+app = "io.github.abdulrahman1s.Kammil.Settings"
+title = "Kammil"
+instructions = "My name is Khaled. I am a teacher in Alexandria.\nI write short and friendly messages."
+before = "My name is Khaled. I am a teacher in Alexandria.\nI write short and friendly messages."
+type = "\nI like to use simple words."
+
+[[case]]
+name = "English instructions, English text"
+language = "english"
+app = "org.gnome.Geary"
+title = "New Message"
+instructions = "My name is Khaled. I am a teacher in Alexandria. British spelling, friendly tone."
+type = "Hello Omar, my name is Khaled and I am a teacher in Alexandria. I would like to"
+never = ["British spelling", "friendly tone"]
+
+[[case]]
+name = "English instructions, Arabic text"
+language = "arabic"
+app = "org.telegram.desktop"
+title = "Omar"
+instructions = "My name is Khaled. I am a teacher in Alexandria. British spelling, friendly tone."
+type = "السلام عليكم يا عمر، اسمي خالد وأعمل مدرسا في الإسكندرية"
+never = ["British", "Khaled", "teacher"]
+
+[[case]]
+name = "history in both languages"
+language = "arabic"
+app = "org.telegram.desktop"
+title = "Omar"
+history = [
+  "Hello, my name is Khaled and I would like to order two books",
+  "Please send the invoice to the office before Friday",
+  "ابعتلي الملف النهائي لو سمحت قبل بكرة",
+  "تمام يا باشا هكلمك بالليل ان شاء الله",
+]
+type = "ازيك يا عمر، ابعتلي الملف النهائي لو سمحت"
+
+[[case]]
+name = "history that fits the text"
+language = "english"
+app = "org.gnome.Geary"
+title = "New Message"
+history = [
+  "Please send the invoice to the office before Friday",
+  "want to play football tonight",
+  "Kind regards, Khaled Hassan, Blue Door Books",
+]
+type = "Hello, please send the invoice to the office before Friday.\n\nKind regards, Khaled Hassan"
+useful = 45

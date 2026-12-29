@@ -75,9 +75,78 @@ jobs:
       - name: Models and their downloads
         if: ${{ !cancelled() }}
         run: tests/models.sh
+      - name: A day of writing, with an AI that is slow, fails or crashes
+        if: ${{ !cancelled() }}
+        run: tests/usecases.sh local && tests/usecases.sh cloud
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: screenshots
           path: shots
           retention-days: 7
+
+  apps:
+    name: Real apps
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SOFTWARE: 1
+      SHOTS: ${{ github.workspace }}/shots
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          job: desktop
+      - name: Build
+        run: cargo build --workspace --locked
+      - name: Get the apps
+        run: mkdir -p "$SHOTS" && nix develop .#apps -c true
+      - name: GNOME Text Editor
+        run: nix develop .#apps -c tests/realapps.sh editor
+      - name: Chromium
+        if: ${{ !cancelled() }}
+        run: nix develop .#apps -c tests/realapps.sh chromium
+      - name: Firefox
+        if: ${{ !cancelled() }}
+        run: nix develop .#apps -c tests/realapps.sh firefox
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: apps
+          path: shots
+          retention-days: 7
+
+  cases:
+    name: Use cases with a real model
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    env:
+      # Gemma 3 1B, the smallest one in crates/engine/src/models.rs.
+      MODEL: https://huggingface.co/mradermacher/gemma-3-1b-pt-GGUF/resolve/7b7786c254d101d73b3a231fa84fb72c0a2c518a/gemma-3-1b-pt.Q8_0.gguf
+      SHA256: af49b02916c81acd449f7728c51dbca682cc67f34e6ffcfd4c14c4721a3a0805
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          job: cases
+      - name: Cache the model
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/model.gguf
+          key: model-${{ env.SHA256 }}
+      - name: Get the model
+        run: |
+          [ -e ~/model.gguf ] || curl -fsSL --retry 5 -o ~/model.gguf "$MODEL"
+          echo "$SHA256 $HOME/model.gguf" | sha256sum -c
+      - name: Type every text letter by letter
+        run: |
+          cargo build --release --locked -p kammil-engine --example cases
+          nix develop .#ai -c target/release/examples/cases llama-server ~/model.gguf --part=${{ matrix.part }}/3

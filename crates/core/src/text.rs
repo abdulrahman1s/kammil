@@ -6,8 +6,9 @@ pub fn first_word(text: &str) -> (&str, &str) {
     text.split_at(end)
 }
 
+/// Letters and vowel marks.
 fn arabic(c: char) -> bool {
-    matches!(c, '\u{620}'..='\u{64a}' | '\u{66e}'..='\u{6d3}')
+    matches!(c, '\u{610}'..='\u{61a}' | '\u{620}'..='\u{65f}' | '\u{670}' | '\u{66e}'..='\u{6d3}')
 }
 
 /// Whether the text is mostly Arabic, or nothing if it has no letters. An
@@ -59,6 +60,16 @@ mod tests {
         assert_eq!(first_word("done"), ("done", ""));
         assert_eq!(first_word(" على الرد"), (" على", " الرد"));
         assert_eq!(first_word(""), ("", ""));
+    }
+
+    #[test]
+    fn languages() {
+        assert_eq!(mostly_arabic("send the ملف"), Some(false));
+        assert_eq!(mostly_arabic("ابعت ال file"), Some(true));
+        assert_eq!(mostly_arabic("12:30 …"), None);
+        // Vowel marks, also on their own at the start of a hint.
+        assert_eq!(mostly_arabic("شُكْرًا"), Some(true));
+        assert_eq!(mostly_arabic("\u{64b}"), Some(true));
     }
 
     #[test]

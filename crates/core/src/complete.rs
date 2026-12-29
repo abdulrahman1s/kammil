@@ -7,34 +7,71 @@ use crate::text::mostly_arabic;
 pub struct Prompt {
     pub before: String,
     pub after: String,
-    /// Notes for the model, most important first: instructions, the app, what
-    /// is on screen, similar earlier writing.
+    /// The window that the text is in.
+    pub title: Option<String>,
+    /// Notes for the model: similar earlier writing and instructions.
     pub notes: Vec<String>,
 }
 
-/// The note that comes right before the text. On its own, a window title is
-/// something that a model likes to repeat; with nothing at all, it continues
-/// some web page. It is in the language of the text, or the model may go on in
-/// English, or translate.
-pub fn introduction(title: Option<&str>, before: &str) -> String {
-    match title {
-        // Titles are often English, which has the same effect.
-        _ if mostly_arabic(before) == Some(true) => "النص التالي رسالة يكتبها شخص.".to_owned(),
-        Some(title) => format!("What follows was typed into the window “{title}”."),
-        None => "What follows is a message that somebody is typing.".to_owned(),
+/// Comes before Arabic text. Without it, a model may go on in English, or
+/// translate; an English title would have the same effect.
+const ARABIC: &str = "النص التالي رسالة يكتبها شخص.";
+
+/// What comes right before the text. A title looks like one in a document, not
+/// like a sentence about the text: models like to repeat those.
+fn heading(prompt: &Prompt) -> String {
+    match &prompt.title {
+        _ if mostly_arabic(&prompt.before) == Some(true) => ARABIC.to_owned(),
+        Some(title) => format!("{title}\n\n* * *"),
+        None => String::new(),
     }
 }
 
-/// Whether the hint, with the words before it, says our own introduction again.
-fn introduces(before: &str, hint: &str) -> bool {
-    let start = before.char_indices().rev().nth(60).map_or(0, |(i, _)| i);
-    let text = format!("{}{hint}", &before[start..]);
-    let words = text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-    let hint = hint.trim().to_lowercase();
-    ["what follows was typed", "what follows is a message that", "النص التالي رسالة"].iter().any(|ours| {
-        // Also when cut off early, as in " What follows was".
-        words.contains(ours) || (hint.contains(' ') && ours.starts_with(&hint))
-    })
+/// Says again what comes before the text.
+fn repeats_heading(prompt: &Prompt, hint: &str) -> bool {
+    let start = prompt.before.char_indices().rev().nth(60).map_or(0, |(i, _)| i);
+    let said = bare(&format!("{}{hint}", &prompt.before[start..])).join(" ");
+    let quoted = |title: &String| {
+        hint.split(['“', '"', '`', '«']).skip(1).any(|quote| {
+            let quote = quote.split(['”', '"', '`', '»']).next().unwrap_or_default();
+            bare(quote).len() > 1 && title.contains(quote)
+        })
+    };
+    said.contains("النص التالي رسالة") || prompt.title.as_ref().is_some_and(quoted)
+}
+
+/// The words without signs around them, to compare them.
+fn bare(text: &str) -> Vec<String> {
+    let trimmed = text.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase());
+    trimmed.filter(|w| !w.is_empty()).collect()
+}
+
+/// Leftovers of chats and web pages, unless the user writes such things.
+fn without_markup<'a>(text: &'a str, before: &str) -> &'a str {
+    let marks = ["**", "<think", "<|", "```", "[Insert", "* * *"];
+    let first = marks.iter().filter(|mark| !before.contains(**mark)).filter_map(|mark| text.find(mark)).min();
+    first.map_or(text, |i| text[..i].trim_end_matches([' ', '[', '(', '"', '“']))
+}
+
+/// Addresses are made up, unless the user has begun to write one.
+fn without_addresses<'a>(text: &'a str, before: &str) -> &'a str {
+    let address = |word: &str| {
+        if word.starts_with('<') && word.contains('@') {
+            return true;
+        }
+        let word = word.trim_start_matches(['(', '[', '"', '“']);
+        word.contains("://") || word.starts_with("www.") || word.split_once('@').is_some_and(|(_, at)| at.contains('.'))
+    };
+    let begun = before.rsplit(char::is_whitespace).next().unwrap_or_default();
+    let mut at = 0;
+    for word in text.split_inclusive(char::is_whitespace) {
+        let whole = if at == 0 { format!("{begun}{word}") } else { word.to_owned() };
+        if address(whole.trim()) && !(at == 0 && begun.contains(['/', '@', '.'])) {
+            return text[..at].trim_end();
+        }
+        at += word.len();
+    }
+    text
 }
 
 /// A base model continues a document, so the prompt is one that ends near the
@@ -43,7 +80,7 @@ fn introduces(before: &str, hint: &str) -> bool {
 /// left out and returned separately: the answer has to begin with it.
 pub fn document(prompt: &Prompt) -> (String, &str) {
     let mut text = String::new();
-    for note in prompt.notes.iter().filter(|n| !n.trim().is_empty()) {
+    for note in prompt.notes.iter().chain([&heading(prompt)]).filter(|n| !n.trim().is_empty()) {
         text.push_str(note.trim());
         text.push_str("\n\n");
     }
@@ -84,16 +121,17 @@ pub fn hint(prompt: &Prompt, raw: &str, typed: &str, cut_off: bool) -> Option<St
         text = text.trim_start().to_owned();
     }
     text = limit_words(own_language(own_script(first_sentence(&text), &prompt.before), &prompt.before));
+    text = without_addresses(without_markup(&text, &prompt.before), &prompt.before).to_owned();
     text = without_following(&text, &prompt.after).to_owned();
     // No full stop where the sentence goes on.
     if prompt.after.trim_start_matches(' ').starts_with(|c: char| c.is_alphabetic() && !c.is_uppercase()) {
         text.truncate(text.trim_end_matches(['.', '!', '?', '؟']).len());
     }
-    let words: Vec<&str> = text.split_whitespace().collect();
+    let words = bare(&text);
     if !text.chars().any(char::is_alphanumeric)
         || loops(&words)
         || echoes(&words, &prompt.before)
-        || introduces(&prompt.before, &text)
+        || repeats_heading(prompt, &text)
     {
         return None;
     }
@@ -174,17 +212,18 @@ fn without_following<'a>(text: &'a str, after: &str) -> &'a str {
 }
 
 /// "the same the same the same"
-fn loops(words: &[&str]) -> bool {
+fn loops(words: &[String]) -> bool {
     (1..=4).any(|n| words.windows(n * 3).any(|w| w[..n] == w[n..2 * n] && w[..n] == w[2 * n..]))
 }
 
 /// The hint only says again what was just written.
-fn echoes(words: &[&str], before: &str) -> bool {
-    if words.len() < 3 {
-        return false;
+fn echoes(words: &[String], before: &str) -> bool {
+    let written = bare(before);
+    // "I'm in, I'm in"
+    if (2..=words.len()).any(|n| written.ends_with(&words[..n])) {
+        return true;
     }
-    let written: Vec<&str> = before.split_whitespace().rev().take(60).collect::<Vec<_>>().into_iter().rev().collect();
-    written.windows(words.len()).any(|w| w == words)
+    words.len() >= 3 && written[written.len().saturating_sub(60)..].windows(words.len()).any(|w| w == words)
 }
 
 #[cfg(test)]
@@ -192,7 +231,7 @@ mod tests {
     use super::*;
 
     fn at(before: &str, after: &str) -> Prompt {
-        Prompt { before: before.into(), after: after.into(), notes: vec![] }
+        Prompt { before: before.into(), after: after.into(), ..Default::default() }
     }
 
     #[test]
@@ -204,7 +243,7 @@ mod tests {
         assert_eq!(document(&at("Thanks for ", "")), ("Thanks for".into(), " "));
         assert_eq!(document(&at("Hi,\n\nTha", "")), ("Hi,\n\n".into(), "Tha"));
         assert_eq!(document(&at("Hel", "")), ("Hel".into(), ""));
-        assert_eq!(document(&at("شكرا جزي", "")), ("شكرا".into(), " جزي"));
+        assert_eq!(document(&at("شكرا جزي", "")), (format!("{ARABIC}\n\nشكرا"), " جزي"));
     }
 
     #[test]
@@ -248,16 +287,54 @@ mod tests {
     }
 
     #[test]
-    fn our_own_introduction_is_never_a_hint() {
+    fn the_heading_fits_the_text() {
+        let titled = |before: &str| document(&Prompt { title: Some("Inbox".into()), ..at(before, "") }).0;
+        assert_eq!(titled("Hi Omar, "), "Inbox\n\n* * *\n\nHi Omar,");
+        assert_eq!(titled("شكرا يا "), format!("{ARABIC}\n\nشكرا يا"));
+    }
+
+    #[test]
+    fn the_heading_is_never_a_hint() {
+        let said = |before: &str, raw: &str| {
+            hint(&Prompt { title: Some("New issue · Brave".into()), ..at(before, "") }, raw, "", false)
+        };
+        // Real models said these.
+        assert_eq!(said("The app crashes when I o", "pen the window “New issue · Brave”."), None);
+        assert_eq!(said("idk why", " but it keeps saying \"New issue · Brave\"."), None);
+        assert_eq!(said("شكرا.", &format!(" {ARABIC}")), None);
+        assert_eq!(said("The app", " has a “New” button").as_deref(), Some(" has a “New” button"));
+        assert_eq!(said("Please open a", " new issue on Brave").as_deref(), Some(" new issue on Brave"));
+    }
+
+    #[test]
+    fn no_leftovers_of_chats_and_web_pages() {
         let said = |before: &str, raw: &str| hint(&at(before, ""), raw, "", false);
-        for note in [introduction(Some("Kammil"), "I am"), introduction(None, "")] {
-            assert_eq!(said("I am 21 years old.", &format!(" {note}")), None);
-            assert_eq!(said("I am 21 years old.\nWhat", note.strip_prefix("What").unwrap()), None);
-        }
-        assert_eq!(said("شكرا.", &format!(" {}", introduction(Some("Chat"), "شكرا."))), None);
-        assert_eq!(said("Thanks.", " What follows was"), None);
-        assert_eq!(said("Thanks.", " What follows is the list").as_deref(), Some(" What follows is the list"));
-        assert_eq!(said("There", " is a message that I missed").as_deref(), Some(" is a message that I missed"));
+        assert_eq!(said("Hello. ", "<think>"), None);
+        assert_eq!(said("Your message", " regarding [**Insert Topic Here**].").as_deref(), Some(" regarding"));
+        assert_eq!(said("This is **very** and", " **really** good").as_deref(), Some(" **really** good"));
+        assert_eq!(said("From", ": <omar@example.org>"), None);
+        assert_eq!(said("From", ": <omar@laptop>"), None);
+    }
+
+    #[test]
+    fn no_made_up_addresses() {
+        let said = |before: &str, raw: &str| hint(&at(before, ""), raw, "", false);
+        assert_eq!(said("h", "ttps://www.example.org/"), None);
+        assert_eq!(said("Read more", " at https://example.org/a now").as_deref(), Some(" at"));
+        assert_eq!(said("Write to me", " at omar@example.org").as_deref(), Some(" at"));
+        // The user began one, perhaps one they use often.
+        assert_eq!(said("see https://git", "hub.com/rust").as_deref(), Some("hub.com/rust"));
+        assert_eq!(said("me@", "example.org or by phone").as_deref(), Some("example.org or by phone"));
+        assert_eq!(said("meet", " @ the office").as_deref(), Some(" @ the office"));
+    }
+
+    #[test]
+    fn repetition_is_seen_through_signs_and_capitals() {
+        let said = |before: &str, raw: &str| hint(&at(before, ""), raw, "", false);
+        assert_eq!(said("Hello, please send the invoice. ", "Please send the invoice."), None);
+        assert_eq!(said("اكتب لي برن", "ي (أو برني) - برني، برني، برني!"), None);
+        assert_eq!(said("I'm in,", " I'm in"), None);
+        assert_eq!(said("very", " well, very well done").as_deref(), Some(" well, very well done"));
     }
 
     #[test]
@@ -268,6 +345,7 @@ mod tests {
         assert_eq!(said("ازيك عامل", " ايه؟” (How are you?)").as_deref(), Some(" ايه؟"));
         assert_eq!(said("انا بعت لك ال", " file النهائي امبارح").as_deref(), Some(" file النهائي امبارح"));
         assert_eq!(said("محتاج اعمل", " pull request قبل بكرة").as_deref(), Some(" pull request قبل بكرة"));
+        assert_eq!(said("أعمل مدرسا", "ً في الإسكندرية").as_deref(), Some("ً في الإسكندرية"));
         // The user went over to English.
         assert_eq!(said("السلام عليكم يا جماعة hello", " my name is Omar").as_deref(), Some(" my name is Omar"));
         assert_eq!(said("Hello, my name", " is Omar from Cairo").as_deref(), Some(" is Omar from Cairo"));

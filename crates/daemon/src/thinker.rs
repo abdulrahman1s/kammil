@@ -20,6 +20,9 @@ use crate::{
 
 /// Lets a burst of keys pass before asking.
 const DEBOUNCE: Duration = Duration::from_millis(35);
+/// After this long, a local model that could not be used is tried again. It may
+/// be on a drive that was not there yet.
+const RETRY: Duration = Duration::from_secs(5);
 /// A selection grows while the mouse is still moving.
 const SELECTING: Duration = Duration::from_millis(250);
 
@@ -90,7 +93,14 @@ impl Source {
             }
             Service::OpenAi => {
                 anyhow::ensure!(!ai.openai_model.is_empty(), "no cloud model is chosen yet");
-                let key = api_key(&ai.openai_url).await?;
+                let key = match api_key(&ai.openai_url).await {
+                    // Services on this computer, such as Ollama, need none.
+                    Err(error) if on_this_computer(&ai.openai_url) => {
+                        debug!("asking without a key: {error:#}");
+                        None
+                    }
+                    key => key?,
+                };
                 Provider::Chat(Chat::new(&ai.openai_url, key, ai.openai_model.clone())?)
             }
             Service::Anthropic => {
@@ -139,6 +149,13 @@ impl Source {
 /// The name that the settings app keeps the key under.
 const ANTHROPIC: &str = "anthropic";
 
+fn on_this_computer(url: &str) -> bool {
+    let address = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let host = address.split('/').next().unwrap_or_default();
+    let host = host.strip_prefix('[').map_or_else(|| host.split(':').next(), |v6| v6.split(']').next());
+    matches!(host, Some("localhost" | "127.0.0.1" | "::1"))
+}
+
 async fn api_key(service: &str) -> Result<Option<String>> {
     let name = keyring::api_key(service);
     let key = tokio::task::spawn_blocking(move || keyring::get(&name)).await??;
@@ -155,6 +172,7 @@ async fn run(mut ai: Ai, mut orders: mpsc::UnboundedReceiver<Order>, news: Sende
     };
     let mut next = None;
     loop {
+        let tried = Instant::now();
         let source = match Source::new(&ai).await {
             Ok(source) => {
                 report(source.warm_up().await.err());
@@ -178,6 +196,14 @@ async fn run(mut ai: Ai, mut orders: mpsc::UnboundedReceiver<Order>, news: Sende
                     }
                 },
             };
+            if source.is_none()
+                && ai.service == Service::Local
+                && matches!(order, Order::Ask { .. })
+                && tried.elapsed() > RETRY
+            {
+                next = Some(order);
+                break ai;
+            }
             let (id, question, at) = match order {
                 Order::Ask { id, question, at } => (id, question, at),
                 Order::Cancel => continue,
@@ -200,5 +226,18 @@ async fn run(mut ai: Ai, mut orders: mpsc::UnboundedReceiver<Order>, news: Sende
                 },
             }
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn services_on_this_computer() {
+        for url in ["http://localhost:11434/v1", "http://127.0.0.1/v1", "http://[::1]:8080/v1", "localhost:1234"] {
+            assert!(super::on_this_computer(url), "{url}");
+        }
+        for url in ["https://api.openai.com/v1", "https://localhost.example.org/v1", "http://127.0.0.1.nip.io", ""] {
+            assert!(!super::on_this_computer(url), "{url}");
+        }
     }
 }
