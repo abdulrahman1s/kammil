@@ -18,5 +18,5 @@ tokio = { version = "1", features = ["rt", "net", "process", "time", "sync", "ma
 tracing = "0.1"
 
 [dev-dependencies]
-toml = "0.9"
+toml = "1.2"
 tokio = { version = "1", features = ["io-util", "rt"] }
