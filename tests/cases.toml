@@ -140,6 +140,13 @@ type = "how to change the default browser on linux"
 # Notes and longer texts
 
 [[case]]
+name = "a short message in a chat with an AI"
+language = "english"
+app = "brave-browser"
+title = "Claude - Brave"
+type = "i have received goods from the store, can you please check them"
+
+[[case]]
 name = "shopping list"
 language = "english"
 app = "org.gnome.TextEditor"

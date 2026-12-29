@@ -14,6 +14,7 @@ anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 wayland-protocols-misc = { version = "0.3", features = ["client"] }
 xkbcommon = { version = "0.9", features = ["wayland"] }
 rustix = { version = "1", features = ["fs", "event", "time"] }

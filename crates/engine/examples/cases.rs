@@ -79,6 +79,7 @@ fn faults(case: &Case, before: &str, hint: &str, told: &str) -> Vec<String> {
     check(!(before.ends_with(char::is_whitespace) && hint.starts_with(char::is_whitespace)), "two spaces");
     let code = before.contains(['{', '<']);
     check(code || !(hint.contains(['\u{fffd}', '<', '>', '{', '}', '|']) || hint.contains("**")), "markup");
+    check(before.contains('(') || !hint.contains(" ("), "a remark");
     check(!hint.contains("http") && !hint.contains("www."), "an invented link");
 
     let arabic = hint.split_whitespace().filter(|w| mostly_arabic(w) == Some(true)).count();
@@ -130,6 +131,7 @@ async fn main() -> Result<()> {
 
     let start = Instant::now();
     let (mut broken, mut shown, mut all, mut saved_all) = (0, 0, 0, 0);
+    let mut good = 0; // hints with the right next word
     let mut times = Vec::new();
     let ours = cases.iter().enumerate().filter(|(i, _)| i % parts == part - 1).map(|(_, case)| case);
     for case in ours.filter(|case| only.is_empty() || only.contains(&case.name)) {
@@ -174,6 +176,7 @@ async fn main() -> Result<()> {
             let word = first_word(hint).0;
             let rest = &case.r#type[end..];
             let right = rest.strip_prefix(word).is_some_and(|r| r.is_empty() || r.starts_with(char::is_whitespace));
+            good += usize::from(right);
             if right && end >= taken_to {
                 saved += word.chars().count().saturating_sub(1); // Tab is a key as well
                 taken_to = end + word.len();
@@ -196,7 +199,8 @@ async fn main() -> Result<()> {
     times.sort();
     let percent = saved_all * 100 / all;
     println!(
-        "\n{shown} hints in {all} letters, {percent} % saved, {broken} faults, {} s; half of the answers within {} ms",
+        "\n{shown} hints in {all} letters, {} % of them right, {percent} % saved, {broken} faults, {} s; half of the answers within {} ms",
+        good * 100 / shown.max(1),
         start.elapsed().as_secs(),
         times.get(times.len() / 2).unwrap_or(&0)
     );

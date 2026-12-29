@@ -55,7 +55,10 @@ pub struct Popup {
     anchor_role: wl_subsurface::WlSubsurface,
     role: ZwpInputPopupSurfaceV2,
     input_method: ZwpInputMethodV2,
+    compositor: wl_compositor::WlCompositor,
     shm: wl_shm::WlShm,
+    /// Where the choices of a list are.
+    rows: Rows,
     pub scale: i32,
     pub caret: Caret,
     /// Lines of this field run from right to left.
@@ -75,6 +78,33 @@ struct Shown {
     room: i32,
     height: i32,
     scale: i32,
+}
+
+/// Rows of equal height from `top` down, in units of the surface.
+#[derive(Debug, Clone, Copy, Default)]
+struct Rows {
+    top: f64,
+    height: f64,
+    width: f64,
+    count: usize,
+}
+
+impl Rows {
+    fn at(&self, x: f64, y: f64) -> Option<usize> {
+        let inside = self.count > 0 && (0.0..self.width).contains(&x) && y >= self.top;
+        inside.then(|| ((y - self.top) / self.height) as usize).filter(|row| *row < self.count)
+    }
+}
+
+impl Shown {
+    /// The same list in the same place, with another row selected.
+    fn same_box(&self, other: &Self) -> bool {
+        let mut other = other.clone();
+        if let (Content::Aid(a), Content::Aid(b)) = (&self.content, &mut other.content) {
+            b.selected = a.selected;
+        }
+        *self == other
+    }
 }
 
 impl Popup {
@@ -99,7 +129,9 @@ impl Popup {
             anchor_role,
             role,
             input_method: input_method.clone(),
+            compositor: compositor.clone(),
             shm: shm.clone(),
+            rows: Rows::default(),
             scale: 1,
             caret: Caret::default(),
             rtl: false,
@@ -143,10 +175,14 @@ impl Popup {
         if moved {
             self.anchor_role.set_position(anchor.0, anchor.1);
         }
+        self.rows = if matches!(new.content, Content::Aid(_)) { image.rows } else { Rows::default() };
+        self.accept_clicks(qh);
         attach(&self.surface, &buffer(&self.shm, &image, qh)?, self.scale);
         debug!(rtl = self.rtl, inline = above > 0, x = self.caret.x, width = image.width / self.scale, "drawn");
         // A panel's height decides on which side of the line it fits.
-        if moved || above == 0 {
+        // Under the mouse, a list must not come and go for each row.
+        let same_box = self.shown.as_ref().is_some_and(|old| old.same_box(&new));
+        if moved || (above == 0 && !same_box) {
             self.role.destroy();
             self.role = self.input_method.get_input_popup_surface(&self.surface, qh, ());
         }
@@ -164,8 +200,26 @@ impl Popup {
 
     pub fn clear(&mut self, qh: &QueueHandle<State>) -> Result<()> {
         self.shown = None;
+        self.rows = Rows::default();
+        self.accept_clicks(qh);
         attach(&self.surface, &blank(&self.shm, qh)?, 1);
         Ok(())
+    }
+
+    /// Only the rows of a list take the mouse; the app gets it everywhere else.
+    fn accept_clicks(&self, qh: &QueueHandle<State>) {
+        let region = self.compositor.create_region(qh, ());
+        let Rows { top, height, width, count } = self.rows;
+        if count > 0 {
+            region.add(0, top as i32, width as i32, (height * count as f64).ceil() as i32);
+        }
+        self.surface.set_input_region(Some(&region));
+        region.destroy();
+    }
+
+    /// The choice at this place of the popup.
+    pub fn choice_at(&self, (x, y): (f64, f64)) -> Option<usize> {
+        self.rows.at(x, y)
     }
 
     pub fn is_surface(&self, surface: &wl_surface::WlSurface) -> bool {
@@ -177,6 +231,7 @@ struct Image {
     width: i32,
     height: i32,
     pixels: Vec<u8>,
+    rows: Rows,
 }
 
 fn attach(surface: &wl_surface::WlSurface, buffer: &wl_buffer::WlBuffer, scale: i32) {
@@ -187,7 +242,7 @@ fn attach(surface: &wl_surface::WlSurface, buffer: &wl_buffer::WlBuffer, scale: 
 }
 
 fn blank(shm: &wl_shm::WlShm, qh: &QueueHandle<State>) -> Result<wl_buffer::WlBuffer> {
-    buffer(shm, &Image { width: 1, height: 1, pixels: vec![0; 4] }, qh)
+    buffer(shm, &Image { width: 1, height: 1, pixels: vec![0; 4], rows: Rows::default() }, qh)
 }
 
 fn buffer(shm: &wl_shm::WlShm, image: &Image, qh: &QueueHandle<State>) -> Result<wl_buffer::WlBuffer> {
@@ -275,7 +330,8 @@ fn panel(rows: &[String], selected: Option<usize>, line_height: i32, scale: i32)
     }
     surface.flush();
     let pixels = surface.data().context("reading the drawn panel")?.to_vec();
-    Ok(Image { width, height, pixels })
+    let rows = Rows { top: top + EDGE, height: row_height, width: wide, count: rows.len() };
+    Ok(Image { width, height, pixels, rows })
 }
 
 fn rounded(cr: &cairo::Context, x: f64, y: f64, width: f64, height: f64, r: f64) {
@@ -329,5 +385,21 @@ fn draw(text: &str, line_height: i32, rtl: bool, room: i32, scale: i32) -> Resul
     }
     surface.flush();
     let pixels = surface.data().context("reading the drawn hint")?.to_vec();
-    Ok(Image { width, height, pixels })
+    Ok(Image { width, height, pixels, rows: Rows::default() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Rows;
+
+    #[test]
+    fn rows_under_the_mouse() {
+        let rows = Rows { top: 8.0, height: 28.0, width: 120.0, count: 3 };
+        assert_eq!(
+            [7.0, 8.0, 35.9, 36.0, 91.9, 92.0].map(|y| rows.at(50.0, y)),
+            [None, Some(0), Some(0), Some(1), Some(2), None]
+        );
+        assert_eq!((rows.at(-1.0, 20.0), rows.at(120.0, 20.0)), (None, None));
+        assert_eq!(Rows::default().at(0.0, 0.0), None);
+    }
 }

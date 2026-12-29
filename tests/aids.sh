@@ -27,6 +27,13 @@ vkey '<Tab>'; expect "Tab inserts an emoji" "I will receive it 🎉"
 vkey ' :smil'; sleep 0.2; vkey '<Down>'; sleep 0.1; vkey '<Down>'; shot emoji-second; vkey '<Tab>'
 sleep 0.4; got=$(cat "$work/text"); rest=${got#I will receive it 🎉 }
 [ "$rest" != "$got" ] && [ -n "$rest" ] && [[ $rest != *:* ]] && echo "ok   arrow keys choose ($rest)" || { echo "FAIL arrow keys: '$got'"; failed=1; }
+# With the mouse: the row below the first one, wherever the list is.
+vkey '<Ctrl+a>' 'so :joy'; sleep 0.4
+read -r x y h < <(sed -n 's/.*Caret { x: \([0-9]*\), y: \([0-9]*\), width: [0-9]*, height: \([0-9]*\).*/\1 \2 \3/p' "$work/daemon.log" | tail -1)
+row() { echo "$((x + 16 + 40)):$((y + 16 + h + 8 + $1 * 28 + 12))"; } # 16 is the gap around windows
+vkey "<move:$(row 1)>"; shot mouse
+vkey "<click:$(row 1)>"; expect "a click takes a choice" "so 😹"
+vkey ' ok'; expect "and typing goes on" "so 😹 ok"
 vkey '<Ctrl+a>' '<Backspace>'; sleep 0.2
 vkey 'a good day'; sleep 0.2; vkey '<Ctrl+Left>'; sleep 0.1; vkey '<Left>'; sleep 0.1; vkey '<Ctrl+Shift+Left>'; sleep 0.7; shot words
 vkey '2'; expect "a number swaps the selected word" "a second day"

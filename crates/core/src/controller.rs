@@ -233,7 +233,26 @@ impl Controller {
         } else if key != self.bindings.accept_word && number.is_none() {
             return self.on_other_key(key);
         }
-        let text = aid.choices[number.unwrap_or(aid.selected)].text.clone();
+        let choice = number.unwrap_or(aid.selected);
+        Response { consumed: true, actions: self.on_pick(choice, now) }
+    }
+
+    /// The mouse is over a choice.
+    pub fn on_point(&mut self, choice: usize) -> Vec<Action> {
+        match &mut self.aid {
+            Some(aid) if choice < aid.choices.len() && choice != aid.selected => {
+                aid.selected = choice;
+                vec![Action::Offer(aid.clone())]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// A choice was taken, with a key or a click.
+    pub fn on_pick(&mut self, choice: usize, now: Instant) -> Vec<Action> {
+        let mut actions = Vec::new();
+        let Some(aid) = &self.aid else { return actions };
+        let Some(text) = aid.choices.get(choice).map(|choice| choice.text.clone()) else { return actions };
         let mut bytes = 0;
         let kind = aid.kind;
         if let Some(field) = &mut self.field {
@@ -250,7 +269,7 @@ impl Controller {
         self.drop_hint(&mut actions);
         actions.push(Action::Replace { bytes, text });
         self.request(now, &mut actions);
-        Response { consumed: true, actions }
+        actions
     }
 
     /// The app gets this key. If it changes more than the end of the text, what
@@ -549,6 +568,21 @@ mod tests {
         assert!(matches!(r.actions.last(), Some(Action::Request { field, .. }) if field.before == "Nice 🎉"));
         assert_eq!(c.on_field(field("Nice :tada"), now), []);
         assert_eq!(c.on_field(field("Nice 🎉"), now), []);
+    }
+
+    #[test]
+    fn the_mouse_picks_too() {
+        let now = Instant::now();
+        let mut c = showing("so :jo", "y");
+        c.on_field(field("so :joy"), now);
+        let aid = emoji("so :joy").unwrap();
+        c.on_aid(2, aid.clone());
+        assert!(matches!(&c.on_point(1)[..], [Action::Offer(aid)] if aid.selected == 1));
+        assert_eq!(c.on_point(1), [], "nothing new");
+        assert_eq!((c.on_point(99), c.on_pick(99, now)), (vec![], vec![]));
+        let actions = c.on_pick(1, now);
+        assert!(actions.contains(&Action::Replace { bytes: 4, text: aid.choices[1].text.clone() }), "{actions:?}");
+        assert_eq!(c.on_pick(1, now), [], "a second click");
     }
 
     #[test]

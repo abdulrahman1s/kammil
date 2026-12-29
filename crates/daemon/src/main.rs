@@ -1,6 +1,7 @@
 mod bus;
 mod keyboard;
 mod mailbox;
+mod mouse;
 mod niri;
 mod popup;
 mod scribe;
@@ -75,6 +76,7 @@ struct Pending {
 pub struct State {
     input_method: ZwpInputMethodV2,
     popup: Popup,
+    mouse: mouse::Mouse,
     sense: Sense,
     keyboard: Keyboard,
     grab: Option<ZwpInputMethodKeyboardGrabV2>,
@@ -433,6 +435,7 @@ fn main() -> Result<()> {
     let input_method = methods.get_input_method(&seat, &qh, ());
     let mut state = State {
         popup: Popup::new(&compositor, &subcompositor, &shm, &input_method, &qh)?,
+        mouse: mouse::Mouse::new(globals.bind(&qh, 1..=1, ()).ok()),
         sense: Sense::default(),
         keyboard: Keyboard::new(keyboards.create_virtual_keyboard(&seat, &qh, ())),
         input_method,
@@ -615,7 +618,6 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
     }
 }
 
-delegate_noop!(State: ignore wl_seat::WlSeat);
 delegate_noop!(State: ignore wl_shm::WlShm);
 delegate_noop!(State: wl_compositor::WlCompositor);
 delegate_noop!(State: wl_subcompositor::WlSubcompositor);

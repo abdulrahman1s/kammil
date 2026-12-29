@@ -1,5 +1,6 @@
 //! Types with real US key codes, unlike wtype, which invents its own keymap.
 //!   vkey [--delay MS] 'Hello<Tab><Esc>' '<hold:a:600>' '<wait:500>' '<Alt+t>'
+//! `<move:X:Y>` and `<click:X:Y>` use the mouse on a screen of 1280x800.
 
 use std::{collections::HashMap, fs::File, io::Write, os::fd::AsFd, thread::sleep, time::Duration};
 
@@ -7,10 +8,13 @@ use anyhow::{Context, Result};
 use wayland_client::{
     Connection, Dispatch, EventQueue, QueueHandle, delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
-    protocol::{wl_registry, wl_seat},
+    protocol::{wl_pointer::ButtonState, wl_registry, wl_seat},
 };
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
     zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1, zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
+};
+use wayland_protocols_wlr::virtual_pointer::v1::client::{
+    zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1, zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1,
 };
 use xkbcommon::xkb;
 
@@ -18,6 +22,7 @@ struct State;
 
 struct Typist {
     keyboard: ZwpVirtualKeyboardV1,
+    mouse: ZwlrVirtualPointerV1,
     queue: EventQueue<State>,
     codes: HashMap<char, (u32, bool)>,
     delay: Duration,
@@ -57,6 +62,25 @@ impl Typist {
         Ok(())
     }
 
+    fn mouse(&mut self, x: u32, y: u32, click: bool) -> Result<()> {
+        // From beside it, as a mouse has to move to be noticed.
+        for x in [x + 3, x] {
+            self.time += 10;
+            self.mouse.motion_absolute(self.time, x, y, 1280, 800);
+            self.mouse.frame();
+            self.queue.roundtrip(&mut State)?;
+            sleep(Duration::from_millis(60));
+        }
+        for state in [ButtonState::Pressed, ButtonState::Released].into_iter().filter(|_| click) {
+            self.time += 10;
+            self.mouse.button(self.time, 0x110, state);
+            self.mouse.frame();
+            self.queue.roundtrip(&mut State)?;
+            sleep(Duration::from_millis(30));
+        }
+        Ok(())
+    }
+
     fn char(&mut self, c: char, hold: Duration) -> Result<()> {
         let (code, shift) = *self.codes.get(&c).with_context(|| format!("no key for {c:?}"))?;
         self.tap(code, if shift { &[(42, 1)] } else { &[] }, hold)
@@ -83,6 +107,7 @@ impl Typist {
             ["hold", c, ms] => {
                 return self.char(c.chars().next().context("hold what?")?, Duration::from_millis(ms.parse()?));
             }
+            [kind @ ("move" | "click"), x, y] => return self.mouse(x.parse()?, y.parse()?, kind == "click"),
             ["Tab"] => 15,
             ["Esc"] => 1,
             ["Enter"] => 28,
@@ -108,6 +133,9 @@ fn main() -> Result<()> {
     let seat: wl_seat::WlSeat = globals.bind(&qh, 1..=1, ())?;
     let manager: ZwpVirtualKeyboardManagerV1 = globals.bind(&qh, 1..=1, ())?;
     let keyboard = manager.create_virtual_keyboard(&seat, &qh, ());
+
+    let pointers: ZwlrVirtualPointerManagerV1 = globals.bind(&qh, 1..=2, ())?;
+    let mouse = pointers.create_virtual_pointer(Some(&seat), &qh, ());
 
     let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
     let keymap = xkb::Keymap::new_from_names(&context, "", "", "us", "", None, xkb::KEYMAP_COMPILE_NO_FLAGS)
@@ -137,7 +165,7 @@ fn main() -> Result<()> {
     if args.next_if_eq("--delay").is_some() {
         delay = args.next().context("--delay needs a number")?.parse()?;
     }
-    let mut typist = Typist { keyboard, queue, codes, delay: Duration::from_millis(delay), time: 0 };
+    let mut typist = Typist { keyboard, mouse, queue, codes, delay: Duration::from_millis(delay), time: 0 };
     typist.queue.roundtrip(&mut State)?;
     sleep(Duration::from_millis(50));
     for arg in args {
@@ -169,3 +197,5 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
 delegate_noop!(State: ignore wl_seat::WlSeat);
 delegate_noop!(State: ZwpVirtualKeyboardManagerV1);
 delegate_noop!(State: ZwpVirtualKeyboardV1);
+delegate_noop!(State: ZwlrVirtualPointerManagerV1);
+delegate_noop!(State: ZwlrVirtualPointerV1);

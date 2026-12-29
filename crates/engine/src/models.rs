@@ -1,6 +1,8 @@
 //! Models known to work well here: base models, which continue a text. Chat
 //! models work less well.
 
+use std::path::Path;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Family {
     Gemma,
@@ -28,6 +30,15 @@ pub struct Model {
     pub arabic: u8,
     /// From 1 to 5, by the time the same test took.
     pub speed: u8,
+}
+
+/// Whether a file has the name of a chat model. Those talk about a text instead
+/// of continuing it: in 26 of 302 hints, a base model in 1.
+pub fn chats(file: &Path) -> bool {
+    let name = file.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
+    let part = |word: &str| name.split(|c: char| !c.is_alphanumeric()).any(|part| part == word);
+    let tuned = ["instruct", "chat", "uncensored", "abliterated", "heretic", "assistant", "distill"];
+    !part("base") && !part("pt") && (part("it") || tuned.iter().any(|word| name.contains(word)))
 }
 
 impl Family {
@@ -169,3 +180,21 @@ pub const MODELS: &[Model] = &[
         speed: 3,
     },
 ];
+
+#[cfg(test)]
+mod chat_tests {
+    use super::*;
+
+    #[test]
+    fn chat_models_by_name() {
+        for name in ["gemma-3-1b-it.Q8_0.gguf", "Qwen3-8B-Instruct.gguf", "Gemma-4-E4B-Uncensored-X-Q8_K_P.gguf"] {
+            assert!(chats(Path::new(name)), "{name}");
+        }
+        for name in ["gemma-3-1b-pt.Q8_0.gguf", "Qwen3.5-2B-Base.Q6_K.gguf", "white-italian.gguf"] {
+            assert!(!chats(Path::new(name)), "{name}");
+        }
+        for model in MODELS {
+            assert!(!chats(Path::new(model.url.rsplit('/').next().unwrap())), "{}", model.name);
+        }
+    }
+}

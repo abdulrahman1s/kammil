@@ -45,7 +45,8 @@ good. `tests/cases.toml` can: it describes what people write, where, and with
 which settings. Each text is typed letter by letter with a real model, through
 the same code as in the daemon, and every hint is checked: right language, one
 line, nothing that only the model was told, no made-up links, no repetition. It
-also counts how much typing Tab saves.
+also counts how much typing Tab saves, and how many hints begin with the right
+word.
 
 ```sh
 cargo run --release -p kammil-engine --example cases -- llama-server MODEL.gguf
@@ -54,6 +55,23 @@ cargo run --release -p kammil-engine --example cases -- llama-server MODEL.gguf
 `--show` prints every hint, and a name runs one case. When a hint looks wrong in
 daily use, add the situation to that file first, then fix it. CI runs them with
 the smallest model.
+
+### Unsure hints
+
+llama-server tells how likely each token was. `sure_part` in `core/complete.rs`
+cuts a hint where the model gets unsure, or drops it. The limits come from these
+use cases, with Qwen3.5 2B:
+
+| End of a word / next word / whole hint | Hints | Right | Typing saved |
+|---|---|---|---|
+| no limits | 2027 | 54 % | 38 % |
+| 0.2 / 0.1 / 0.05 | 1521 | 68 % | 35 % |
+| 0.3 / 0.15 / 0.1 | 1355 | 73 % | 33 % |
+| **0.4 / 0.3 / 0.1** | 1230 | 77 % | 32 % |
+| 0.5 / 0.25 / 0.2 | 1082 | 79 % | 28 % |
+
+Chat models are sure of nearly everything, so this helps them little (Gemma 4
+E4B, chat: 52 % to 57 % right). Cloud services are not asked for likelihoods.
 
 ## Models
 

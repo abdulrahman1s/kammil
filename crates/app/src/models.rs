@@ -14,7 +14,7 @@ use kammil_core::config::Service;
 use kammil_engine::{
     download::Progress,
     hardware::{self, Card, Fit, Hardware},
-    models::{Family, MODELS, Model},
+    models::{Family, MODELS, Model, chats},
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -26,6 +26,19 @@ pub fn name(path: &Path) -> String {
         (Some(model), _) => model.name.to_owned(),
         (None, Some(file)) => file.to_string_lossy().into_owned(),
         (None, None) => "None chosen yet".to_owned(),
+    }
+}
+
+/// The name of the chosen model, with a warning if it is a chat model.
+pub fn about(path: &Path) -> String {
+    let own = MODELS.iter().all(|m| m.path() != path);
+    let name = name(path);
+    if own && chats(path) {
+        format!(
+            "{name}\nA chat model: it tends to talk about your text instead of continuing it. Better choose one from the list."
+        )
+    } else {
+        name
     }
 }
 
@@ -500,7 +513,7 @@ fn explain(error: &anyhow::Error) -> String {
 }
 
 fn own_file(store: &Store, rows: &Rows) -> adw::ActionRow {
-    let row = adw::ActionRow::builder().title("Use another model").subtitle_lines(2).build();
+    let row = adw::ActionRow::builder().title("Use another model").subtitle_lines(4).build();
     let button = ui::button("Choose a File…", None);
     row.add_suffix(&button);
     let refresh = {
@@ -509,9 +522,9 @@ fn own_file(store: &Store, rows: &Rows) -> adw::ActionRow {
             let path = store.get().ai.model.clone();
             let own = !path.as_os_str().is_empty() && MODELS.iter().all(|m| m.path() != path);
             row.set_subtitle(&if own {
-                glib::markup_escape_text(&name(&path))
+                glib::markup_escape_text(&about(&path))
             } else {
-                "A GGUF file with a base model. Chat models work less well.".into()
+                "A GGUF file with a base model. Chat models talk about your text instead of continuing it.".into()
             });
         }
     };

@@ -38,7 +38,7 @@ own instructions for all apps or a single one, or only finish the current word.
 |---|---|
 | <kbd>Tab</kbd> | takes the next word, or applies what is offered |
 | <kbd>`</kbd> or <kbd>Shift</kbd>+<kbd>Tab</kbd> | takes the whole hint |
-| <kbd>↑</kbd> <kbd>↓</kbd> | choose from a list |
+| <kbd>↑</kbd> <kbd>↓</kbd> or the mouse | choose from a list |
 | <kbd>1</kbd> … <kbd>5</kbd> | swap the selected word |
 | <kbd>Esc</kbd> | closes it and pauses for a few seconds |
 
@@ -76,7 +76,8 @@ support Wayland text input.
 
 Hints come only while you write. Copying, pasting, erasing, selecting or moving
 around in a text brings none, and neither do fields for passwords, e-mail
-addresses, numbers and dates.
+addresses, numbers and dates. When a local model is unsure how your text goes
+on, it shows nothing instead of a wrong guess.
 
 | App | Works |
 |---|---|
@@ -101,6 +102,10 @@ services.kammil.enable = true;
 
 Instead of a model on your computer you can use Anthropic, or any service with
 OpenAI's API (OpenAI, OpenRouter, Groq, Ollama).
+
+A model file of your own has to be a *base* model, often with "base" in its name.
+Chat models, also called "it" or "instruct", are made to answer: they tend to
+talk about your text instead of continuing it. All models in the app's list fit.
 
 ## License
 

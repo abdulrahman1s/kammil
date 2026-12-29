@@ -95,7 +95,7 @@ pub fn page(store: &Store) -> gtk::Widget {
 fn local(store: &Store) -> adw::PreferencesGroup {
     let ai = store.get().ai.clone();
     let group = ui::group("Local model", "");
-    let model = adw::ActionRow::builder().title("Model").subtitle_lines(2).build();
+    let model = adw::ActionRow::builder().title("Model").subtitle_lines(4).build();
     let choose = ui::button("Choose…", None);
     choose.set_action_name(Some("win.models"));
     model.add_suffix(&choose);
@@ -104,7 +104,7 @@ fn local(store: &Store) -> adw::PreferencesGroup {
         let (store, model) = (store.clone(), model.clone());
         move || {
             let path = store.get().ai.model.clone();
-            model.set_subtitle(&glib::markup_escape_text(&models::name(&path)));
+            model.set_subtitle(&glib::markup_escape_text(&models::about(&path)));
             match path.as_os_str().is_empty() {
                 true => choose.add_css_class("suggested-action"),
                 false => choose.remove_css_class("suggested-action"),
