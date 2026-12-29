@@ -35,7 +35,7 @@ pub fn about(path: &Path) -> String {
     let name = name(path);
     if own && chats(path) {
         format!(
-            "{name}\nA chat model: it tends to talk about your text instead of continuing it. Better choose one from the list."
+            "{name}\nA chat model: it tends to talk about your text instead of continuing it. Better choose a text-continuation model from the list."
         )
     } else {
         name
@@ -56,7 +56,10 @@ fn choose(store: &Store, rows: &Rows, path: PathBuf) {
 pub fn page(store: &Store) -> gtk::Widget {
     let rows = Rows::default();
     let best = adw::PreferencesGroup::new();
-    let more = ui::group("More models", "Quality is how often the first guess was right in our tests.");
+    let more = ui::group(
+        "More models",
+        "All of these are text-continuation models: they go on with what you write. Chat models, which answer it instead, are not listed. Quality is how often the first guess was right in our tests.",
+    );
     let own = ui::group("Your own", "");
     own.add(&own_file(store, &rows));
     let page = ui::page(&[&best, &more, &own]);
@@ -208,7 +211,10 @@ fn hero(store: &Store, rows: &Rows, model: &'static Model, hardware: &Hardware) 
     names.set_hexpand(true);
     names.set_valign(gtk::Align::Center);
     names.append(&text(model.name, &["title-2"]));
-    names.append(&text(&format!("{} · {}", model.family.maker(), gigabytes(model.size)), &["dim-label"]));
+    names.append(&text(
+        &format!("{} · {} · Text-continuation", model.family.maker(), gigabytes(model.size)),
+        &["dim-label"],
+    ));
     let Controls { used, remove, main, below } = controls(store, rows, model, true);
     main.add_css_class("pill");
     let head = gtk::Box::builder().spacing(14).build();
@@ -524,7 +530,7 @@ fn own_file(store: &Store, rows: &Rows) -> adw::ActionRow {
             row.set_subtitle(&if own {
                 glib::markup_escape_text(&about(&path))
             } else {
-                "A GGUF file with a base model. Chat models talk about your text instead of continuing it.".into()
+                "A GGUF file with a text-continuation (base) model, not a chat model.".into()
             });
         }
     };
@@ -538,10 +544,22 @@ fn own_file(store: &Store, rows: &Rows) -> adw::ActionRow {
         let dialog = gtk::FileDialog::builder().title("Choose a model").default_filter(&filter).build();
         let window = button.root().and_downcast::<gtk::Window>();
         let (store, rows) = (store.clone(), rows.clone());
-        dialog.open(window.as_ref(), gio::Cancellable::NONE, move |file| {
-            if let Some(path) = file.ok().and_then(|file| file.path()) {
-                choose(&store, &rows, path);
+        dialog.open(window.clone().as_ref(), gio::Cancellable::NONE, move |file| {
+            let Some(path) = file.ok().and_then(|file| file.path()) else { return };
+            if !chats(&path) {
+                return choose(&store, &rows, path);
             }
+            let ask = adw::AlertDialog::new(
+                Some("This is a chat model"),
+                Some("It is made to answer, so it tends to talk about your text instead of continuing it. The models in the list are text-continuation models."),
+            );
+            ask.add_responses(&[("cancel", "Cancel"), ("use", "Use Anyway")]);
+            ask.set_close_response("cancel");
+            ask.set_default_response(Some("cancel"));
+            ask.connect_response(Some("use"), move |_, _| choose(&store, &rows, path.clone()));
+            // Keys only reach it once the window of files is gone.
+            let window = window.clone();
+            glib::timeout_add_local_once(Duration::from_millis(200), move || ask.present(window.as_ref()));
         });
     });
     row

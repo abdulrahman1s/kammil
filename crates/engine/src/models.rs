@@ -186,6 +186,13 @@ mod chat_tests {
     use super::*;
 
     #[test]
+    fn the_list_has_no_chat_models() {
+        for model in MODELS {
+            assert!(!chats(&model.path()), "{}", model.name);
+        }
+    }
+
+    #[test]
     fn chat_models_by_name() {
         for name in ["gemma-3-1b-it.Q8_0.gguf", "Qwen3-8B-Instruct.gguf", "Gemma-4-E4B-Uncensored-X-Q8_K_P.gguf"] {
             assert!(chats(Path::new(name)), "{name}");
