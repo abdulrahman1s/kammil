@@ -212,7 +212,7 @@ impl Controller {
                 if key.sym == DOWN { (aid.selected + 1) % (last + 1) } else { (aid.selected + last) % (last + 1) };
             return Response { consumed: true, actions: vec![Action::Offer(aid.clone())] };
         } else if key != self.bindings.accept_word && number.is_none() {
-            return Response::default();
+            return self.on_other_key(key);
         }
         let text = aid.choices[number.unwrap_or(aid.selected)].text.clone();
         let mut bytes = 0;
@@ -234,6 +234,17 @@ impl Controller {
         Response { consumed: true, actions }
     }
 
+    /// The app gets this key. If it changes more than the end of the text, what
+    /// is shown no longer fits; not every app reports that (Firefox 161 does
+    /// not after an accepted hint).
+    fn on_other_key(&mut self, key: Key) -> Response {
+        let mut actions = Vec::new();
+        if edits(key) {
+            self.drop_hint(&mut actions);
+        }
+        Response { consumed: false, actions }
+    }
+
     pub fn on_key(&mut self, key: Key, now: Instant) -> Response {
         if self.aid.is_some() {
             return self.on_aid_key(key, now);
@@ -251,7 +262,7 @@ impl Controller {
             self.drop_hint(&mut actions);
             return Response { consumed: true, actions };
         } else {
-            return Response::default();
+            return self.on_other_key(key);
         };
 
         self.hint.drain(..accepted.len());
@@ -307,6 +318,13 @@ impl Controller {
 const ACCEPT_ALL: Key = Key { sym: 0xfe20, mods: Mods { ctrl: false, alt: false, shift: true, logo: false } };
 const UP: u32 = 0xff52;
 const DOWN: u32 = 0xff54;
+
+/// Enter, Backspace, Delete, the keys that move the caret, and Ctrl with
+/// A, V, X, Y or Z. Not Ctrl+S: a hint would not come back by itself.
+fn edits(key: Key) -> bool {
+    matches!(key.sym, 0xff08 | 0xff0d | 0xff50..=0xff57 | 0xff8d | 0xff95..=0xff9f | 0xffff)
+        || (key.mods.ctrl && b"avxyz".iter().any(|c| key.sym == u32::from(*c)))
+}
 
 /// 0 for the key 1, and so on; also on the number pad and in Arabic.
 fn digit(sym: u32) -> Option<usize> {
@@ -390,6 +408,24 @@ mod tests {
         let shift_tab = Key { sym: TAB, mods: Mods { shift: true, ..Default::default() } };
         assert_eq!(c.on_key(shift_tab, Instant::now()), Response::default());
         assert_eq!(c.on_key(key(0x5c0), Instant::now()), Response::default()); // Arabic thal on the ` key
+    }
+
+    #[test]
+    fn keys_that_edit_hide_the_hint_at_once() {
+        let now = Instant::now();
+        let ctrl_z = Key { sym: 0x7a, mods: Mods { ctrl: true, ..Default::default() } };
+        for edit in [key(0xff08), key(0xff51), key(0xff0d), ctrl_z] {
+            let mut c = showing("Thanks", " for the reply");
+            assert_eq!(c.on_key(edit, now), Response { consumed: false, actions: vec![Action::Cancel, Action::Hide] });
+            // The app has not said anything yet, or never will.
+            assert!(!c.on_key(key(TAB), now).consumed);
+        }
+        let mut c = showing("Thanks", " for the reply");
+        let ctrl = Key { sym: 0xffe3, mods: Mods { ctrl: true, ..Default::default() } };
+        let save = Key { sym: 0x73, ..ctrl };
+        assert_eq!(c.on_key(ctrl, now), Response::default());
+        assert_eq!(c.on_key(save, now), Response::default());
+        assert_eq!(c.on_key(key(0x20), now), Response::default());
     }
 
     #[test]

@@ -48,8 +48,14 @@ fn bare(text: &str) -> Vec<String> {
 
 /// Leftovers of chats and web pages, unless the user writes such things.
 fn without_markup<'a>(text: &'a str, before: &str) -> &'a str {
-    let marks = ["**", "<think", "<|", "```", "[Insert", "* * *"];
-    let first = marks.iter().filter(|mark| !before.contains(**mark)).filter_map(|mark| text.find(mark)).min();
+    let marks = ["**", "```", "[Insert", "* * *"];
+    let mark = marks.iter().filter(|mark| !before.contains(**mark)).filter_map(|mark| text.find(mark)).min();
+    // <em>, </p>, <think>, <|end|>
+    let tag = |&(i, _): &(usize, &str)| {
+        text[i + 1..].starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '|' | '!'))
+    };
+    let tag = text.match_indices('<').find(tag).map(|(i, _)| i).filter(|_| !before.contains('<'));
+    let first = mark.into_iter().chain(tag).min();
     first.map_or(text, |i| text[..i].trim_end_matches([' ', '[', '(', '"', '“']))
 }
 
@@ -310,6 +316,9 @@ mod tests {
     fn no_leftovers_of_chats_and_web_pages() {
         let said = |before: &str, raw: &str| hint(&at(before, ""), raw, "", false);
         assert_eq!(said("Hello. ", "<think>"), None);
+        assert_eq!(said("I saw", " the film <em>The Last").as_deref(), Some(" the film"));
+        assert_eq!(said("<p>I saw", " it</p>").as_deref(), Some(" it</p>"));
+        assert_eq!(said("only if", " a < 5").as_deref(), Some(" a < 5"));
         assert_eq!(said("Your message", " regarding [**Insert Topic Here**].").as_deref(), Some(" regarding"));
         assert_eq!(said("This is **very** and", " **really** good").as_deref(), Some(" **really** good"));
         assert_eq!(said("From", ": <omar@example.org>"), None);

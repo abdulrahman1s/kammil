@@ -21,6 +21,7 @@ KAMMIL_LOG=debug KAMMIL_FIXED=" and more words" inner "$bin/kammil-daemon" 2> "$
 wait_for 5 grep -q ready "$work/daemon.log"
 page=file://$PWD/tests/page.html
 open_app() { # FIELD
+  # GitHub's machines forbid Chromium's sandbox; it only opens our own page.
   case $app in
     firefox) mkdir -p "$home/profile"
       printf 'user_pref("%s", %s);\n' browser.aboutwelcome.enabled false datareporting.policy.dataSubmissionEnabled false \
@@ -31,7 +32,7 @@ open_app() { # FIELD
     chromium) suffix=" - Chromium"
       inner chromium --user-data-dir="$home/profile" --no-first-run --no-default-browser-check --disable-sync \
         --password-store=basic --ozone-platform=wayland --enable-wayland-ime --wayland-text-input-version=3 \
-        ${SOFTWARE:+--disable-gpu} "$page#$1" ;;
+        ${SOFTWARE:+--disable-gpu} ${CI:+--no-sandbox} "$page#$1" ;;
     editor) : > "$home/note.txt"; inner gnome-text-editor --standalone "$home/note.txt" ;;
   esac > "$work/app.log" 2>&1 &
   wait_for 40 grep -q active=true "$work/daemon.log" || { echo "FAIL $app never had a text field"; tail -5 "$work/app.log"; title; exit 1; }
@@ -46,8 +47,10 @@ vkey 'Hello'; inner grim "$shots/app-$app.png"
 vkey '<Tab>'; expect "Tab takes a word" "${f}Hello and"
 vkey ' mor'; vkey '<Tab>'; expect "a hint typed along, then taken" "${f}Hello and more"
 vkey '<Backspace><Backspace>'; expect "Backspace" "${f}Hello and mo"
-vkey '`'; expect "everything" "${f}Hello and mo and more words"
-vkey '<Esc>' ' ok<Shift+Left><Shift+Left>'; expect "after Esc" "${f}Hello and mo and more words ok"
+inner grim "$shots/app-$app-erased.png"
+# Firefox does not report Backspace after Tab, so there is no hint until the next letter.
+vkey 'r'; vkey '`'; expect "everything" "${f}Hello and mor and more words"
+vkey '<Esc>' ' ok<Shift+Left><Shift+Left>'; expect "after Esc" "${f}Hello and mor and more words ok"
 if [ "$app" != editor ]; then
   # From field to field. The page keeps Tab for that, as no hint shows now.
   vkey '<Right><Tab>'; sleep 5; vkey 'Rich'; vkey '<Tab>'; expect "formatted text" "e:Rich and"

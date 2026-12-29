@@ -78,7 +78,7 @@ support Wayland text input.
 |---|---|
 | GTK 4 apps, GNOME Text Editor | yes |
 | Chromium, Brave | yes |
-| Firefox | not tested yet |
+| Firefox | yes; the hint can sit a letter too far left |
 | Zed, Ghostty | no: they do not share their text |
 | Apps running through XWayland | no |
 

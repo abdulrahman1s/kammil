@@ -244,7 +244,7 @@ impl Desk {
 
 #[test]
 fn any_order_of_events_keeps_app_and_daemon_together() {
-    const KEYS: [u32; 7] = [0xff09, 0x60, 0xff1b, 0xff54, 0xff52, 0x31, 0x61]; // Tab ` Esc Down Up 1 a
+    const KEYS: [u32; 8] = [0xff09, 0x60, 0xff1b, 0xff54, 0xff52, 0xff08, 0x31, 0x61]; // Tab ` Esc Down Up Backspace 1 a
     let mut random = Random(5);
     let mut controller = Controller::default();
     let mut desk = Desk::default();
@@ -284,7 +284,8 @@ fn any_order_of_events_keeps_app_and_daemon_together() {
                 let visible = desk.shown.is_some() || desk.offered.is_some();
                 let response = controller.on_key(key, now);
                 assert!(visible || !response.consumed, "a key was taken with nothing to see");
-                assert!(response.consumed || response.actions.is_empty(), "the app gets the key as well");
+                let hides = response.actions.iter().all(|a| matches!(a, Action::Hide | Action::Cancel));
+                assert!(response.consumed || hides, "the app gets the key as well");
                 consumed += usize::from(response.consumed);
                 desk.perform(response.actions);
                 accepted += usize::from(old != desk.field);
