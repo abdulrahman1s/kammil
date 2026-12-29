@@ -91,7 +91,7 @@
           cargo rustc clippy rustfmt pkg-config
           # Nested, headless test desktop.
           # Plain Sway: the wrapped one starts a D-Bus that needs files in /etc.
-          sway-unwrapped niri grim jq
+          sway-unwrapped python3 niri grim jq
         ];
         shellHook = ''
           export XDG_DATA_DIRS=${pkgs.adwaita-icon-theme}/share:${schemas pkgs.gtk4}:${schemas pkgs.gsettings-desktop-schemas}:''${XDG_DATA_DIRS:-/usr/local/share:/usr/share}

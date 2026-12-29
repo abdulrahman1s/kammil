@@ -3,7 +3,9 @@
 mod chat;
 mod claude;
 pub mod download;
+pub mod hardware;
 mod llama;
+pub mod models;
 mod sse;
 
 use anyhow::Result;

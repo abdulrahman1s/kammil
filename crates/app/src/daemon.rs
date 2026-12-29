@@ -4,7 +4,7 @@ use gtk::{gio, glib};
 
 const NAME: &str = "io.github.abdulrahman1s.Kammil";
 const PATH: &str = "/io/github/abdulrahman1s/Kammil";
-const TIMEOUT_MS: i32 = 2000;
+const TIMEOUT_MS: i32 = 5000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Status {
@@ -40,6 +40,11 @@ pub async fn status() -> Status {
         problem: text("Problem"),
         history_problem: text("HistoryProblem"),
     }
+}
+
+/// The graphics cards: name and memory in bytes.
+pub async fn cards() -> Option<Vec<(String, u64)>> {
+    send(NAME, "Cards", None).await.ok()?.child_value(0).get()
 }
 
 /// Tells about the daemon now and every other second, while `widget` is seen.

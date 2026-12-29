@@ -2,7 +2,7 @@
 //! its final name only once its checksum is right.
 
 use std::{
-    io::{ErrorKind, Read},
+    io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -12,26 +12,19 @@ use futures_util::StreamExt;
 use kammil_core::config::data_folder;
 use reqwest::{StatusCode, header::RANGE};
 use sha2::{Digest, Sha256};
-use std::io::Write;
 
-/// A model known to work well here.
-#[derive(Debug, Clone, Copy)]
-pub struct Model {
-    pub name: &'static str,
-    pub about: &'static str,
-    /// Names one exact version, so that the checksum stays right.
-    pub url: &'static str,
-    pub size: u64,
-    pub sha256: &'static str,
+use crate::models::Model;
+
+/// What a download is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Progress {
+    /// Reading what an earlier try left, which takes a while for large files.
+    Checking,
+    /// So many bytes are here.
+    Bytes(u64),
+    /// The connection broke; it is about to try again.
+    Reconnecting,
 }
-
-pub const MODELS: &[Model] = &[Model {
-    name: "Qwen3.5 2B",
-    about: "Fast, for a graphics card with 3 GB or more. English, Arabic and many others",
-    url: "https://huggingface.co/mradermacher/Qwen3.5-2B-Base-GGUF/resolve/85875686059c8887714b9cfbe4f091efc5484a2d/Qwen3.5-2B-Base.Q6_K.gguf",
-    size: 1_556_391_040,
-    sha256: "00d23f045e9bba59747b58573dc1c3b035dc2c3c266c6d06a18e405aa2421524",
-}];
 
 const TRIES: u32 = 10;
 
@@ -41,30 +34,62 @@ impl Model {
         data_folder().join("models").join(name)
     }
 
+    fn part(&self) -> PathBuf {
+        self.path().with_extension("part")
+    }
+
     pub fn is_here(&self) -> bool {
         self.path().metadata().is_ok_and(|m| m.len() == self.size)
     }
 
-    /// Dropping the future stops the download; what arrived is kept.
-    /// `progress` gets the number of bytes so far.
-    pub async fn download(&self, progress: impl Fn(u64)) -> Result<PathBuf> {
+    /// The bytes that a stopped download left.
+    pub fn so_far(&self) -> u64 {
+        self.part().metadata().map_or(0, |m| m.len())
+    }
+
+    /// Deletes the model, or what a stopped download left of it.
+    pub fn delete(&self) -> std::io::Result<()> {
+        for path in [self.path(), self.part()] {
+            match std::fs::remove_file(path) {
+                Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Dropping the future pauses the download: the next one goes on from there.
+    pub async fn download(&self, progress: impl Fn(Progress)) -> Result<PathBuf> {
         let path = self.path();
-        fetch(self.url, self.size, self.sha256, &path, progress).await?;
+        // For tests, which have a server of their own. The checksum still counts.
+        let url = match std::env::var("KAMMIL_DOWNLOADS") {
+            Ok(server) => self.url.replace("https://huggingface.co", &server),
+            Err(_) => self.url.to_owned(),
+        };
+        fetch(&url, self.size, self.sha256, &path, progress).await?;
         Ok(path)
     }
 }
 
-async fn fetch(url: &str, size: u64, sha256: &str, path: &Path, progress: impl Fn(u64)) -> Result<()> {
+async fn fetch(url: &str, size: u64, sha256: &str, path: &Path, progress: impl Fn(Progress)) -> Result<()> {
     let folder = path.parent().context("no folder")?;
     std::fs::create_dir_all(folder)?;
     let part = path.with_extension("part");
-    let (mut hash, mut have) = read(&part)?;
+    progress(Progress::Checking);
+    let (mut hash, mut have) = read(&part).await?;
     if have > size {
         std::fs::remove_file(&part)?;
         (hash, have) = (Sha256::new(), 0);
     }
     let free = rustix::fs::statvfs(folder)?;
-    ensure!(free.f_bavail * free.f_frsize > size - have, "not enough space on the disk");
+    let (needed, free) = (size - have, free.f_bavail * free.f_frsize);
+    let gigabytes = |bytes: u64| bytes as f64 / 1e9;
+    ensure!(
+        free > needed,
+        "not enough space on the disk: {:.1} GB needed, {:.1} GB free",
+        gigabytes(needed),
+        gigabytes(free)
+    );
 
     // HTTP/1.1, as some networks stall long HTTP/2 downloads.
     let client = reqwest::Client::builder()
@@ -75,12 +100,17 @@ async fn fetch(url: &str, size: u64, sha256: &str, path: &Path, progress: impl F
     let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&part)?;
     let mut failures = 0;
     while have < size {
-        progress(have);
+        progress(Progress::Bytes(have));
         let before = have;
+        // Asking again does not bring back a file that is gone.
+        let mut refused = false;
         let result = async {
             let request = client.get(url).header(RANGE, format!("bytes={have}-"));
-            let response = request.send().await?.error_for_status()?;
-            if have > 0 && response.status() != StatusCode::PARTIAL_CONTENT {
+            let response = request.send().await?;
+            let status = response.status();
+            refused = status.is_client_error() && status != StatusCode::TOO_MANY_REQUESTS;
+            ensure!(status.is_success(), "the server answered {status}");
+            if have > 0 && status != StatusCode::PARTIAL_CONTENT {
                 bail!("the server cannot continue a download");
             }
             let mut body = response.bytes_stream();
@@ -90,17 +120,18 @@ async fn fetch(url: &str, size: u64, sha256: &str, path: &Path, progress: impl F
                 hash.update(&bytes);
                 have += bytes.len() as u64;
                 ensure!(have <= size, "the file is larger than expected");
-                progress(have);
+                progress(Progress::Bytes(have));
             }
             Ok(())
         }
         .await;
         failures = if have > before { 0 } else { failures + 1 };
-        if have < size && failures >= TRIES {
+        if have < size && (failures >= TRIES || refused) {
             return Err(result.err().unwrap_or_else(|| anyhow::anyhow!("the download ended early")));
         }
         ensure!(have <= size, "the file is larger than expected");
         if have < size {
+            progress(Progress::Reconnecting);
             tokio::time::sleep(Duration::from_millis(500 * u64::from(failures.min(6)))).await;
         }
     }
@@ -114,7 +145,7 @@ async fn fetch(url: &str, size: u64, sha256: &str, path: &Path, progress: impl F
 }
 
 /// The checksum and length of what is already there.
-fn read(path: &Path) -> Result<(Sha256, u64)> {
+async fn read(path: &Path) -> Result<(Sha256, u64)> {
     let mut hash = Sha256::new();
     let mut file = match std::fs::File::open(path) {
         Ok(file) => file,
@@ -128,6 +159,7 @@ fn read(path: &Path) -> Result<(Sha256, u64)> {
             n => {
                 hash.update(&buffer[..n]);
                 have += n as u64;
+                tokio::task::yield_now().await; // so that it can be paused here too
             }
         }
     }
@@ -172,7 +204,11 @@ mod tests {
         let path = folder.join("m.gguf");
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("m.part"), b"01").unwrap();
-        fetch(&flaky().await, 10, SUM, &path, |_| ()).await.unwrap();
+        let seen = std::cell::RefCell::new(vec![]);
+        fetch(&flaky().await, 10, SUM, &path, |p| seen.borrow_mut().push(p)).await.unwrap();
+        let seen = seen.into_inner();
+        assert_eq!(seen[..2], [Progress::Checking, Progress::Bytes(2)], "it goes on");
+        assert!(seen.contains(&Progress::Reconnecting) && seen.last() == Some(&Progress::Bytes(10)), "{seen:?}");
         assert_eq!(std::fs::read(&path).unwrap(), TEXT);
         std::fs::remove_file(&path).unwrap();
 
@@ -180,6 +216,22 @@ mod tests {
         let error = fetch(&flaky().await, 10, &wrong, &path, |_| ()).await.unwrap_err();
         assert!(error.to_string().contains("damaged"), "{error}");
         assert!(!path.exists() && !folder.join("m.part").exists());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[tokio::test]
+    async fn gives_up_at_once_when_the_file_is_gone() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/m.gguf", listener.local_addr().unwrap());
+        let served = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            assert!(socket.read(&mut [0; 4096]).await.unwrap() > 0);
+            socket.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n").await.unwrap();
+        });
+        let folder = std::env::temp_dir().join(format!("kammil-gone-{}", std::process::id()));
+        let error = fetch(&url, 10, SUM, &folder.join("m.gguf"), |_| ()).await.unwrap_err();
+        assert!(error.to_string().contains("404"), "{error}");
+        served.await.unwrap();
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

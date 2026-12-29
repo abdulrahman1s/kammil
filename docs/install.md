@@ -21,7 +21,7 @@ On [NixOS](#nixos), one option does the first two steps and starts it.
 | Arch Linux | `arch` |
 
 Older versions, such as Ubuntu 24.04 and Debian 12, have a libadwaita that is too
-old (1.6 is needed).
+old (1.7 is needed).
 
 Download it from the [releases](https://github.com/abdulrahman1s/kammil/releases)
 page, or with the [GitHub CLI](https://cli.github.com) as below.
@@ -93,8 +93,9 @@ systemctl --user enable --now kammil
 kammil-app
 ```
 
-On the Setup page, press **Download** next to the model (1.6 GB). Then type in any
-text field.
+Open the **Models** page and press **Download** on the one recommended for your
+computer. You can pause it, or close the window and go on another day. When it is
+ready, type in any text field.
 
 The service starts with your session if niri was started by a login screen or with
 `niri-session`. Otherwise, start it from the niri config:
@@ -124,7 +125,7 @@ API keys and the typing history need a keyring, such as `gnome-keyring`.
 ```
 
 After `nixos-rebuild switch`, log in again or run
-`systemctl --user start kammil`, then open Kammil and download the model.
+`systemctl --user start kammil`, then open Kammil and download a model.
 
 | Option | Default | |
 |---|---|---|

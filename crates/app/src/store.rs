@@ -1,7 +1,7 @@
 //! The settings being edited.
 
 use std::{
-    cell::{Ref, RefCell},
+    cell::{Cell, Ref, RefCell},
     rc::Rc,
     time::Duration,
 };
@@ -19,12 +19,19 @@ pub struct Store {
     config: Rc<RefCell<Config>>,
     timer: Rc<RefCell<Option<glib::SourceId>>>,
     pub toasts: adw::ToastOverlay,
+    /// How many are running.
+    pub downloads: Rc<Cell<u32>>,
 }
 
 impl Store {
     pub fn load() -> Result<Self, String> {
         let config = Config::load(&Config::path())?;
-        Ok(Self { config: Rc::new(RefCell::new(config)), timer: Rc::default(), toasts: adw::ToastOverlay::new() })
+        Ok(Self {
+            config: Rc::new(RefCell::new(config)),
+            timer: Rc::default(),
+            toasts: adw::ToastOverlay::new(),
+            downloads: Rc::default(),
+        })
     }
 
     pub fn get(&self) -> Ref<'_, Config> {

@@ -1,5 +1,3 @@
-use std::path::{Path, PathBuf};
-
 use adw::prelude::*;
 use gtk::{gio, glib};
 use kammil_core::config::Service;
@@ -73,57 +71,48 @@ pub fn page(store: &Store) -> gtk::Widget {
     let chosen = SERVICES.iter().position(|s| *s == config.ai.service).unwrap_or(0);
     show(chosen);
     let names = ["On this computer", "OpenAI-compatible service", "Anthropic"];
-    ai.add(&ui::combo("Suggestions come from", &names, chosen as u32, {
+    let service = ui::combo("Suggestions come from", &names, chosen as u32, {
         let store = store.clone();
         move |index| {
             show(index as usize);
             store.edit(|c| c.ai.service = SERVICES[index as usize]);
         }
-    }));
+    });
+    // Using a model on the Models page changes this too.
+    service.connect_map({
+        let store = store.clone();
+        move |row| {
+            let now = store.get().ai.service;
+            row.set_selected(SERVICES.iter().position(|s| *s == now).unwrap_or(0) as u32);
+        }
+    });
+    ai.add(&service);
 
     let [local, openai, claude] = &groups;
     ui::page(&[&state, &ai, local, openai, claude])
 }
 
-fn file_name(path: &Path) -> String {
-    match path.file_name() {
-        Some(name) => name.to_string_lossy().into_owned(),
-        None => "None chosen".to_owned(),
-    }
-}
-
 fn local(store: &Store) -> adw::PreferencesGroup {
     let ai = store.get().ai.clone();
-    let group = ui::group("Local model", "Kammil uses base models, which continue a text. Chat models work less well.");
-    let model = adw::ActionRow::builder()
-        .title("Model")
-        .subtitle(glib::markup_escape_text(&file_name(&ai.model)))
-        .subtitle_lines(2)
-        .build();
-    let choose = ui::button("Choose a File…", None);
+    let group = ui::group("Local model", "");
+    let model = adw::ActionRow::builder().title("Model").subtitle_lines(2).build();
+    let choose = ui::button("Choose…", None);
+    choose.set_action_name(Some("win.models"));
     model.add_suffix(&choose);
     group.add(&model);
-    let chosen = {
-        let store = store.clone();
-        move |path: PathBuf| {
-            model.set_subtitle(&glib::markup_escape_text(&file_name(&path)));
-            store.edit(|c| c.ai.model = path);
+    let show = {
+        let (store, model) = (store.clone(), model.clone());
+        move || {
+            let path = store.get().ai.model.clone();
+            model.set_subtitle(&glib::markup_escape_text(&models::name(&path)));
+            match path.as_os_str().is_empty() {
+                true => choose.add_css_class("suggested-action"),
+                false => choose.remove_css_class("suggested-action"),
+            }
         }
     };
-    models::add(&group, store, chosen.clone());
-    choose.connect_clicked(move |button| {
-        let filter = gtk::FileFilter::new();
-        filter.add_suffix("gguf");
-        filter.set_name(Some("GGUF models"));
-        let dialog = gtk::FileDialog::builder().title("Choose a model").default_filter(&filter).build();
-        let window = button.root().and_downcast::<gtk::Window>();
-        let chosen = chosen.clone();
-        dialog.open(window.as_ref(), gio::Cancellable::NONE, move |file| {
-            if let Some(path) = file.ok().and_then(|file| file.path()) {
-                chosen(path);
-            }
-        });
-    });
+    show();
+    model.connect_map(move |_| show());
     let minutes = adw::SpinRow::with_range(1.0, 240.0, 1.0);
     minutes.set_title("Keep in memory");
     minutes.set_subtitle("Minutes without typing until the model is unloaded");

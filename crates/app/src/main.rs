@@ -67,8 +67,9 @@ fn open(app: &adw::Application, first: &str) {
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
     );
 
-    let pages: [(&str, &str, &str, gtk::Widget); 7] = [
+    let pages: [(&str, &str, &str, gtk::Widget); 8] = [
         ("setup", "Setup", "emblem-system-symbolic", setup::page(&store)),
+        ("models", "Models", "folder-download-symbolic", models::page(&store)),
         ("general", "General", "preferences-system-symbolic", general::page(&store)),
         ("personalization", "Personalization", "document-edit-symbolic", personalization::page(&store)),
         ("shortcuts", "Shortcuts", "input-keyboard-symbolic", shortcuts::page(&store)),
@@ -78,7 +79,10 @@ fn open(app: &adw::Application, first: &str) {
     ];
 
     let stack = gtk::Stack::new();
-    let list = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).build();
+    let list = gtk::ListBox::builder()
+        .css_classes(["navigation-sidebar"])
+        .tab_behavior(gtk::ListTabBehavior::Item) // the arrow keys choose, Tab goes on to the page
+        .build();
     for (name, title, icon, widget) in &pages {
         stack.add_named(widget, Some(name));
         let line = gtk::Box::builder().spacing(12).margin_top(4).margin_bottom(4).build();
@@ -103,6 +107,7 @@ fn open(app: &adw::Application, first: &str) {
         .build();
 
     let names: Vec<(&str, &str)> = pages.iter().map(|(name, title, ..)| (*name, *title)).collect();
+    let models = names.iter().position(|(name, _)| *name == "models").expect("a page of that name");
     let start = names.iter().position(|(name, _)| *name == first).unwrap_or(0);
     let show = {
         let split = split.clone();
@@ -120,14 +125,32 @@ fn open(app: &adw::Application, first: &str) {
     // On a narrow window, a page can be opened again after going back.
     list.connect_row_activated(move |_, row| show(row.index()));
     list.select_row(list.row_at_index(start as i32).as_ref());
+    let action = gtk::gio::SimpleAction::new("models", None);
+    action.connect_activate(move |_, _| list.select_row(list.row_at_index(models as i32).as_ref()));
+    window.add_action(&action);
 
     let narrow = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 640sp").expect("a valid condition"));
     narrow.add_setter(&split, "collapsed", Some(&true.to_value()));
     window.add_breakpoint(narrow);
     window.set_content(Some(&split));
-    window.connect_close_request(move |_| {
+    window.connect_close_request(move |window| {
         store.flush();
-        glib::Propagation::Proceed
+        if store.downloads.get() == 0 {
+            return glib::Propagation::Proceed;
+        }
+        let dialog = adw::AlertDialog::new(
+            Some("Pause the download?"),
+            Some("Closing the window pauses it. You can go on from there the next time."),
+        );
+        dialog.add_responses(&[("stay", "Keep Downloading"), ("close", "Pause and Close")]);
+        dialog.set_close_response("stay");
+        dialog.set_default_response(Some("stay"));
+        dialog.connect_response(Some("close"), {
+            let window = window.clone();
+            move |_, _| window.destroy()
+        });
+        dialog.present(Some(window));
+        glib::Propagation::Stop
     });
     window.present();
 }

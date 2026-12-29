@@ -4,6 +4,7 @@ use std::{process::Command, time::Duration};
 
 use anyhow::Result;
 use kammil_core::Config;
+use kammil_engine::hardware;
 use ksni::{
     TrayMethods,
     menu::{CheckmarkItem, MenuItem, StandardItem},
@@ -39,6 +40,23 @@ impl Bus {
     /// The typing history was deleted.
     fn forget_history(&self) {
         self.news.send(News::ForgetHistory);
+    }
+
+    /// The graphics cards and their memory in bytes. The settings app asks here
+    /// because llama-server may be installed for this service only.
+    async fn cards(&self) -> Vec<(String, u64)> {
+        let work = tokio::task::spawn_blocking(|| {
+            let program = Config::load(&Config::path()).unwrap_or_default().ai.llama_server;
+            hardware::cards(&program)
+        });
+        match work.await {
+            Ok(Ok(cards)) => cards.into_iter().map(|card| (card.name, card.memory)).collect(),
+            Ok(Err(error)) => {
+                warn!("graphics cards: {error:#}");
+                vec![]
+            }
+            Err(_) => vec![],
+        }
     }
 
     fn toggle(&self) {

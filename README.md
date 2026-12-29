@@ -50,6 +50,11 @@ be changed in the settings.
 <img src="docs/statistics.png" alt="Statistics page with a bar chart of accepted words per day">
 
 <details>
+<summary>Models: picks one that suits your computer</summary>
+<img src="docs/models.png" alt="Models page: one recommended for the graphics card, and others with their quality and speed">
+</details>
+
+<details>
 <summary>Personalization</summary>
 <img src="docs/personalization.png" alt="Personalization page with typing history and custom instructions">
 </details>
@@ -93,46 +98,6 @@ services.kammil.enable = true;
 Instead of a model on your computer you can use Anthropic, or any service with
 OpenAI's API (OpenAI, OpenRouter, Groq, Ollama).
 
-## Development
-
-```mermaid
-flowchart LR
-  App[Focused app] <-->|text input| Niri[niri]
-  Niri <-->|input method| D[kammil-daemon]
-  D --> P[Hint at the caret]
-  D <--> L[llama-server]
-  D <-.->|optional| C[Cloud API]
-  G[kammil-app] <-->|D-Bus| D
-```
-
-| Crate | Holds |
-|---|---|
-| `core` | every decision, without I/O: hints, aids, prompts, settings, statistics |
-| `engine` | llama-server, OpenAI-compatible services, Anthropic |
-| `vault` | API keys and the encrypted typing history |
-| `daemon` | the input method, drawing, D-Bus and the tray |
-| `app` | the settings window (GTK 4, libadwaita) |
-| `testkit` | programs for the desktop tests |
-
-```sh
-nix develop                # compiler, libraries and the test desktop
-cargo build
-cargo test                 # unit tests
-scripts/e2e                # hints, keys, passwords, crashes
-tests/aids.sh              # emoji, corrections, other words
-tests/arabic.sh            # right-to-left and mixed text
-tests/settings.sh          # settings window, statistics, history
-```
-
-The desktop tests type real keys into a private niri inside a headless Sway and
-leave your own desktop alone. `SOFTWARE=1` runs them without a graphics card, as
-CI does. `scripts/bb` builds on another machine over SSH, and `docs/record-demo`
-records the animation above.
-
-To release, change `version` in `Cargo.toml` and push a tag with that version,
-such as `v0.2.0`. A workflow then tests everything, builds a package for each
-distro, installs it on a clean system, and publishes the release.
-
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). To build it yourself or help, see [Development](docs/development.md).

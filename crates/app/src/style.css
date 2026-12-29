@@ -1,5 +1,6 @@
 .page-icon { color: white; border-radius: 7px; padding: 5px; -gtk-icon-size: 16px; }
 .page-icon.setup { background: #c64600; }
+.page-icon.models { background: #2b7a3e; }
 .page-icon.general { background: #6f6e74; }
 .page-icon.personalization { background: #6e4fd0; }
 .page-icon.shortcuts { background: #9a3fb0; }
@@ -9,3 +10,10 @@
 .figure { font-size: 1.5em; font-weight: 700; }
 .instructions { padding: 12px; }
 .keycap { padding: 2px 10px; min-width: 14px; border-radius: 6px; font-weight: 600; background: alpha(currentColor, 0.1); }
+.hero { padding: 20px 22px; background: linear-gradient(135deg, alpha(var(--accent-bg-color), 0.32), alpha(var(--accent-bg-color), 0.08)), var(--card-bg-color); }
+.hero .why { color: var(--accent-color); }
+.model { padding: 12px 14px; }
+.badge { min-width: 40px; min-height: 40px; border-radius: 11px; background: white; box-shadow: 0 1px 2px alpha(black, 0.25); }
+.badge.large { min-width: 60px; min-height: 60px; border-radius: 16px; }
+.step { min-width: 9px; min-height: 6px; border-radius: 3px; background: alpha(currentColor, 0.15); }
+.step.lit { background: var(--accent-bg-color); }
