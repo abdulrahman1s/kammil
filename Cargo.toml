@@ -9,3 +9,6 @@ license = "MIT"
 
 [profile.dev]
 debug = "line-tables-only"
+
+[profile.release]
+strip = true

@@ -6,7 +6,9 @@ shots=${SHOTS:-$work}
 failed=0
 check() { local name=$1; shift; if "$@"; then echo "ok   $name"; else echo "FAIL $name"; failed=1; fi; }
 bus="unix:path=$rt/bus"
-inner dbus-daemon --session --nofork --address="$bus" 2> "$work/bus.log" &
+# Its default settings are in /etc, which only some machines have.
+conf=$(dirname "$(realpath "$(command -v dbus-daemon)")")/../share/dbus-1/session.conf
+inner dbus-daemon --config-file="$conf" --nofork --address="$bus" 2> "$work/bus.log" &
 wait_for 5 test -S "$rt/bus"
 on_bus() { inner env DBUS_SESSION_BUS_ADDRESS="$bus" "$@"; }
 name=io.github.abdulrahman1s.Kammil

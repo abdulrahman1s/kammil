@@ -5,12 +5,13 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call: # before a release
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -35,6 +36,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           job: test
+      - name: Flake, package and NixOS module can be evaluated
+        run: nix flake check --no-build
       - name: Formatting
         run: cargo fmt --all --check
       - name: Clippy
@@ -63,6 +66,9 @@ jobs:
       - name: Emoji, corrections and other words
         if: ${{ !cancelled() }}
         run: tests/aids.sh view && tests/aids.sh entry
+      - name: Arabic and mixed text
+        if: ${{ !cancelled() }}
+        run: tests/arabic.sh
       - name: Settings window, statistics and history
         if: ${{ !cancelled() }}
         run: tests/settings.sh

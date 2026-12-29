@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Installs the package in dist/ on a clean system and tries it. Run as root.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+. /etc/os-release
+package=$(echo dist/kammil-*); test -f "$package"
+case $package in
+  *.deb) apt-get update -q; DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends "./$package" ;;
+  *.pkg.tar.zst) pacman -Syu --noconfirm; pacman -U --noconfirm "$package" ;;
+  *.rpm)
+    if [[ $ID = fedora ]]; then dnf install -y --setopt=install_weak_deps=False "./$package"
+    else zypper --non-interactive install --no-recommends --allow-unsigned-rpm "./$package"; fi ;;
+esac
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+for program in kammil-daemon kammil-app; do
+  # Starting at all shows that every library is there.
+  [ "$($program --version)" = "$program $version" ]
+  echo "ok   $program starts"
+done
+for file in lib/systemd/user/kammil.service share/applications/io.github.abdulrahman1s.Kammil.Settings.desktop \
+  share/icons/hicolor/scalable/apps/io.github.abdulrahman1s.Kammil.Settings.svg share/licenses/kammil/LICENSE \
+  share/icons/Adwaita/index.theme; do
+  test -s "/usr/$file"; echo "ok   /usr/$file"
+done

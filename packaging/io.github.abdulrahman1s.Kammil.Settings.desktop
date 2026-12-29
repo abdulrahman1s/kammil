@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Kammil
+GenericName=AI Autocomplete
+Comment=Settings and statistics of the AI autocomplete
+Exec=kammil-app
+Icon=io.github.abdulrahman1s.Kammil.Settings
+Terminal=false
+Categories=Utility;GTK;
+Keywords=autocomplete;AI;typing;suggestions;input method;
+StartupNotify=true

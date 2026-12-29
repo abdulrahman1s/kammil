@@ -2,6 +2,7 @@
 
 mod chat;
 mod claude;
+pub mod download;
 mod llama;
 mod sse;
 

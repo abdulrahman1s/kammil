@@ -40,6 +40,8 @@ pub struct Window {
     pub app_id: String,
     pub title: String,
     pub pid: Option<i32>,
+    /// 0 if unknown.
+    pub width: i32,
 }
 
 #[derive(Clone)]

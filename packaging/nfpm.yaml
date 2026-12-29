@@ -1,0 +1,26 @@
+# One description for deb, rpm and Arch packages. packaging/build fills in the
+# variables and the libraries that the programs were linked against.
+name: kammil
+arch: amd64
+platform: linux
+version: ${VERSION}
+release: ${RELEASE}
+section: utils
+maintainer: abdulrahman1s <abdulrahman1s@users.noreply.github.com>
+description: |
+  AI autocomplete at the caret, in every app
+  A grey hint continues what you type; Tab takes the next word. The AI runs on
+  your own computer, or in a cloud service of your choice.
+homepage: https://github.com/abdulrahman1s/kammil
+license: MIT
+contents:
+  - { src: "${BIN}/kammil-daemon", dst: /usr/bin/kammil-daemon, file_info: { mode: 0755 } }
+  - { src: "${BIN}/kammil-app", dst: /usr/bin/kammil-app, file_info: { mode: 0755 } }
+  - { src: packaging/kammil.service, dst: /usr/lib/systemd/user/kammil.service, file_info: { mode: 0644 } }
+  - src: packaging/io.github.abdulrahman1s.Kammil.Settings.desktop
+    dst: /usr/share/applications/io.github.abdulrahman1s.Kammil.Settings.desktop
+    file_info: { mode: 0644 }
+  - src: packaging/io.github.abdulrahman1s.Kammil.Settings.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/io.github.abdulrahman1s.Kammil.Settings.svg
+    file_info: { mode: 0644 }
+  - { src: LICENSE, dst: /usr/share/licenses/kammil/LICENSE, file_info: { mode: 0644 } }

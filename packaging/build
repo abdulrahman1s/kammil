@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Builds Kammil and its package for the distro this runs on, into dist/.
+# Needs cargo, nfpm and the packages from packaging/deps.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+. /etc/os-release
+cargo build --release --locked -p kammil-daemon -p kammil-app
+export VERSION BIN=target/release RELEASE=1
+VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+programs=("$BIN/kammil-daemon" "$BIN/kammil-app")
+recommends=()
+case "$ID ${ID_LIKE:-}" in
+  *debian*)
+    format=deb end=deb RELEASE="1~$ID$VERSION_ID"
+    # It wants to stand in a source package.
+    tree=$(mktemp -d); mkdir "$tree/debian"; printf 'Source: kammil\n\nPackage: kammil\nArchitecture: any\n' > "$tree/debian/control"
+    libraries=$(cd "$tree" && dpkg-shlibdeps -O "${programs[@]/#/$OLDPWD/}")
+    mapfile -t depends < <(sed 's/^shlibs:Depends=//; s/, /\n/g' <<< "$libraries")
+    recommends=(hunspell-en-us gnome-keyring) ;;
+  *suse* | *fedora*)
+    format=rpm end=rpm
+    [[ $ID = fedora ]] && RELEASE="1.fc$VERSION_ID"
+    mapfile -t depends < <(printf '%s\n' "${programs[@]}" | /usr/lib/rpm/elfdeps --requires | sort -u)
+    [[ $ID = fedora ]] && recommends=(hunspell-en-US gnome-keyring) || recommends=(myspell-en_US gnome-keyring) ;;
+  *arch*) format=archlinux end=pkg.tar.zst depends=(gtk4 libadwaita libxkbcommon glibc gcc-libs) ;;
+  *) echo "unknown distro: $ID" >&2; exit 1 ;;
+esac
+[ ${#depends[@]} -gt 3 ] || { echo "the needed libraries were not found" >&2; exit 1; }
+depends+=(adwaita-icon-theme)
+config=$(mktemp)
+{
+  cat packaging/nfpm.yaml
+  echo "depends:"; printf '  - "%s"\n' "${depends[@]}"
+  [ ${#recommends[@]} = 0 ] || { echo "recommends:"; printf '  - "%s"\n' "${recommends[@]}"; }
+} > "$config"
+cat "$config"
+mkdir -p dist
+# Rolling distros have a date here, or nothing.
+case ${VERSION_ID:-} in "" | 20??*) name=$ID ;; *) name=$ID-$VERSION_ID ;; esac
+nfpm package -f "$config" -p $format -t "dist/kammil-$VERSION-$name-x86_64.$end"

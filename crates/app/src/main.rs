@@ -5,6 +5,7 @@ mod apps;
 mod chart;
 mod daemon;
 mod general;
+mod models;
 mod personalization;
 mod setup;
 mod shortcuts;
@@ -21,6 +22,10 @@ const APP_ID: &str = "io.github.abdulrahman1s.Kammil.Settings";
 fn main() -> glib::ExitCode {
     // `kammil-app statistics` opens that page.
     let page = std::env::args().nth(1).unwrap_or_default();
+    if page == "--version" {
+        println!("kammil-app {}", env!("CARGO_PKG_VERSION"));
+        return glib::ExitCode::SUCCESS;
+    }
     let app = adw::Application::builder().application_id(APP_ID).build();
     app.connect_activate(move |app| match app.active_window() {
         Some(window) => window.present(),

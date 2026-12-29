@@ -1,11 +1,11 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use adw::prelude::*;
 use gtk::{gio, glib};
 use kammil_core::config::Service;
 use kammil_vault::keyring;
 
-use crate::{daemon, store::Store, ui};
+use crate::{daemon, models, store::Store, ui};
 
 pub fn page(store: &Store) -> gtk::Widget {
     let config = store.get().clone();
@@ -94,31 +94,35 @@ fn file_name(path: &Path) -> String {
 
 fn local(store: &Store) -> adw::PreferencesGroup {
     let ai = store.get().ai.clone();
-    let group =
-        ui::group("Local model", "A base model as a GGUF file. Chat models work less well for continuing text.");
+    let group = ui::group("Local model", "Kammil uses base models, which continue a text. Chat models work less well.");
     let model = adw::ActionRow::builder()
         .title("Model")
         .subtitle(glib::markup_escape_text(&file_name(&ai.model)))
         .subtitle_lines(2)
         .build();
-    let choose = ui::button("Choose…", None);
+    let choose = ui::button("Choose a File…", None);
     model.add_suffix(&choose);
     group.add(&model);
-    choose.connect_clicked({
+    let chosen = {
         let store = store.clone();
-        move |button| {
-            let filter = gtk::FileFilter::new();
-            filter.add_suffix("gguf");
-            filter.set_name(Some("GGUF models"));
-            let dialog = gtk::FileDialog::builder().title("Choose a model").default_filter(&filter).build();
-            let window = button.root().and_downcast::<gtk::Window>();
-            let (store, model) = (store.clone(), model.clone());
-            dialog.open(window.as_ref(), gio::Cancellable::NONE, move |file| {
-                let Some(path) = file.ok().and_then(|file| file.path()) else { return };
-                model.set_subtitle(&glib::markup_escape_text(&file_name(&path)));
-                store.edit(|c| c.ai.model = path);
-            });
+        move |path: PathBuf| {
+            model.set_subtitle(&glib::markup_escape_text(&file_name(&path)));
+            store.edit(|c| c.ai.model = path);
         }
+    };
+    models::add(&group, store, chosen.clone());
+    choose.connect_clicked(move |button| {
+        let filter = gtk::FileFilter::new();
+        filter.add_suffix("gguf");
+        filter.set_name(Some("GGUF models"));
+        let dialog = gtk::FileDialog::builder().title("Choose a model").default_filter(&filter).build();
+        let window = button.root().and_downcast::<gtk::Window>();
+        let chosen = chosen.clone();
+        dialog.open(window.as_ref(), gio::Cancellable::NONE, move |file| {
+            if let Some(path) = file.ok().and_then(|file| file.path()) {
+                chosen(path);
+            }
+        });
     });
     let minutes = adw::SpinRow::with_range(1.0, 240.0, 1.0);
     minutes.set_title("Keep in memory");

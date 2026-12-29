@@ -1,0 +1,156 @@
+# A tag such as v0.2.0 publishes a release with a package for every distro.
+# Started by hand, or for a change to the packaging, it only builds and tries them.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [packaging/**, flake.*, .github/workflows/release.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUST: 1.99.1
+  RUSTUP: 1.29.4
+  RUSTUP_SHA256: dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+  NFPM: 2.49.2
+  NFPM_SHA256: 494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    name: Version
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag is the version in Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::Cargo.toml says $version"; exit 1; }
+
+  ci:
+    name: CI
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/ci.yml
+
+  package:
+    name: Package (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix: &distros
+        include:
+          - { name: debian-13, image: "debian:13" }
+          - { name: ubuntu-26.04, image: "ubuntu:26.04" }
+          - { name: fedora-43, image: "fedora:43" }
+          - { name: fedora-44, image: "fedora:44" }
+          - { name: opensuse-tumbleweed, image: "opensuse/tumbleweed:latest" }
+          - { name: arch, image: "archlinux:latest" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Libraries and tools of the distro
+        run: packaging/deps
+      - name: Rust and nfpm
+        run: |
+          get() { curl -fsSL --retry 5 -o "$1" "$2"; echo "$3  $1" | sha256sum -c; }
+          cd "$(mktemp -d)"
+          get rustup-init "https://static.rust-lang.org/rustup/archive/$RUSTUP/x86_64-unknown-linux-gnu/rustup-init" "$RUSTUP_SHA256"
+          chmod +x rustup-init
+          ./rustup-init -y --no-modify-path --profile minimal --default-toolchain "$RUST"
+          get nfpm.tar.gz "https://github.com/goreleaser/nfpm/releases/download/v$NFPM/nfpm_${NFPM}_Linux_x86_64.tar.gz" "$NFPM_SHA256"
+          tar -xzf nfpm.tar.gz -C "$HOME/.cargo/bin" nfpm
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Cache compiled dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.name }}
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build
+        run: packaging/build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ matrix.name }}
+          path: dist
+          if-no-files-found: error
+          retention-days: 7
+
+  install:
+    name: Install (${{ matrix.name }})
+    needs: package
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: *distros
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package-${{ matrix.name }}
+          path: dist
+      - name: Install on a clean system and start
+        run: packaging/check
+
+  nix:
+    name: Nix package and NixOS module
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Build
+        run: |
+          nix build -L .#default .#checks.x86_64-linux.module
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [ "$(nix run .#default -- --version)" = "kammil-app $version" ]
+
+  publish:
+    name: Publish
+    if: github.ref_type == 'tag'
+    needs: [version, ci, install, nix]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+          case $GITHUB_REF_NAME in *-*) kind=--prerelease ;; *) kind=--latest ;; esac
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --verify-tag --generate-notes $kind \
+            --notes "How to install: https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/install.md" -- *

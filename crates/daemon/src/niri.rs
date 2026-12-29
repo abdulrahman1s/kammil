@@ -60,6 +60,12 @@ impl Windows {
             self.put(window);
         } else if let Some(change) = event.get("WindowFocusChanged") {
             self.focus = change["id"].as_u64();
+        } else if let Some(changes) = event.pointer("/WindowLayoutsChanged/changes").and_then(Value::as_array) {
+            for change in changes {
+                if let Some(window) = change[0].as_u64().and_then(|id| self.all.get_mut(&id)) {
+                    window.width = width(&change[1]);
+                }
+            }
         } else if let Some(id) = event.pointer("/WindowClosed/id").and_then(Value::as_u64) {
             self.all.remove(&id);
         }
@@ -72,12 +78,17 @@ impl Windows {
         }
         let text = |key: &str| window[key].as_str().unwrap_or_default().to_owned();
         let pid = window["pid"].as_i64().and_then(|p| p.try_into().ok());
-        self.all.insert(id, Window { app_id: text("app_id"), title: text("title"), pid });
+        self.all
+            .insert(id, Window { app_id: text("app_id"), title: text("title"), pid, width: width(&window["layout"]) });
     }
 
     fn focused(&self) -> Window {
         self.focus.and_then(|id| self.all.get(&id)).cloned().unwrap_or_default()
     }
+}
+
+fn width(layout: &Value) -> i32 {
+    layout["window_size"][0].as_i64().and_then(|w| w.try_into().ok()).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -89,9 +100,15 @@ mod tests {
     fn follows_the_focus() {
         let mut w = Windows::default();
         w.apply(&json!({"WindowsChanged": {"windows": [
-            {"id": 1, "app_id": "brave-origin", "title": "Mail", "pid": 7, "is_focused": true},
+            {"id": 1, "app_id": "brave-origin", "title": "Mail", "pid": 7, "is_focused": true,
+             "layout": {"window_size": [800, 600]}},
             {"id": 2, "app_id": null, "title": null, "pid": null, "is_focused": false}]}}));
-        assert_eq!(w.focused(), Window { app_id: "brave-origin".into(), title: "Mail".into(), pid: Some(7) });
+        assert_eq!(
+            w.focused(),
+            Window { app_id: "brave-origin".into(), title: "Mail".into(), pid: Some(7), width: 800 }
+        );
+        w.apply(&json!({"WindowLayoutsChanged": {"changes": [[1, {"window_size": [500, 600]}]]}}));
+        assert_eq!(w.focused().width, 500);
         w.apply(&json!({"WindowFocusChanged": {"id": 2}}));
         assert_eq!(w.focused(), Window::default());
         w.apply(&json!({"SomethingNew": {}}));

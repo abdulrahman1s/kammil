@@ -7,12 +7,15 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 host=${KAMMIL_BUILD_HOST:-buildbox}
 dir=kammil
-rsync -a --delete --exclude=/target --exclude=/models --exclude=/.git --exclude=/.direnv ./ "$host:$dir/"
+rsync -a --delete --exclude=/target --exclude=/dist --exclude=/models --exclude='/.*' ./ "$host:$dir/"
+# Nix copies the folder of a flake into its store each time, so the shell comes
+# from a folder without the compiled programs.
+rsync -a --delete flake.nix flake.lock packaging "$host:$dir-shell/"
 printf -v args '%q ' "$@"
 [ "$1" = test ] && args+="--no-run"
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
-ssh -T "$host" "cd $dir && PATH=\$HOME/.cargo/bin:\$PATH nix develop path:. -c cargo $args" 2>&1 | tee "$log"
+ssh -T "$host" "cd $dir && PATH=\$HOME/.cargo/bin:\$PATH nix develop path:../$dir-shell -c cargo $args" 2>&1 | tee "$log"
 rsync -a "$host:$dir/Cargo.lock" ./
 from=target/x86_64-unknown-linux-gnu
 mkdir -p target/bb

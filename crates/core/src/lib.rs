@@ -4,6 +4,7 @@ pub mod aids;
 mod complete;
 pub mod config;
 mod controller;
+pub mod direction;
 pub mod journal;
 pub mod stats;
 mod text;

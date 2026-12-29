@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Installs what is needed to build Kammil on this distro. Run as root.
+set -euo pipefail
+. /etc/os-release
+case "$ID ${ID_LIKE:-}" in
+  *debian*)
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -q
+    apt-get install -yq --no-install-recommends build-essential ca-certificates curl git pkg-config zstd \
+      libgtk-4-dev libadwaita-1-dev libxkbcommon-dev ;;
+  *suse*)
+    zypper --non-interactive install --no-recommends gcc curl git tar gzip zstd pkgconf-pkg-config rpm-build \
+      gtk4-devel libadwaita-devel libxkbcommon-devel ;;
+  *fedora*)
+    dnf install -yq gcc curl git tar gzip zstd pkgconf-pkg-config rpm-build gtk4-devel libadwaita-devel libxkbcommon-devel ;;
+  *arch*)
+    pacman -Syu --noconfirm --needed base-devel curl git zstd gtk4 libadwaita libxkbcommon ;;
+  *) echo "unknown distro: $ID" >&2; exit 1 ;;
+esac

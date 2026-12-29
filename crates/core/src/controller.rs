@@ -116,6 +116,11 @@ impl Controller {
         Self { bindings, ..Default::default() }
     }
 
+    /// The text before the caret, with what was accepted.
+    pub fn before(&self) -> &str {
+        self.field.as_ref().map_or("", |field| &field.before)
+    }
+
     pub fn hint(&self) -> Option<&str> {
         (!self.hint.is_empty()).then_some(self.hint.as_str())
     }
@@ -239,7 +244,7 @@ impl Controller {
         }
         let accepted = if key == self.bindings.accept_word {
             first_word(&self.hint).0.to_owned()
-        } else if key == self.bindings.accept_all {
+        } else if key == self.bindings.accept_all || key == ACCEPT_ALL {
             self.hint.clone()
         } else if key == self.bindings.dismiss {
             self.paused_until = Some(now + PAUSE);
@@ -298,6 +303,8 @@ impl Controller {
     }
 }
 
+/// Shift+Tab. The usual key, grave, writes a letter on Arabic keyboards.
+const ACCEPT_ALL: Key = Key { sym: 0xfe20, mods: Mods { ctrl: false, alt: false, shift: true, logo: false } };
 const UP: u32 = 0xff52;
 const DOWN: u32 = 0xff54;
 
@@ -339,6 +346,15 @@ mod tests {
             [Action::Show("for the reply".into()), Action::Check { id: 1, before: "Thanks ".into() }]
         );
         assert_eq!(c.on_field(field("Thanks f"), Instant::now()), [Action::Show("or the reply".into())]);
+    }
+
+    #[test]
+    fn shift_tab_takes_everything() {
+        let mut c = showing("السلام", " عليكم ورحمة الله");
+        let actions = c.on_key(ACCEPT_ALL, Instant::now()).actions;
+        assert_eq!(actions[0], Action::Commit { text: " عليكم ورحمة الله".into(), first: true });
+        assert_eq!(c.before(), "السلام عليكم ورحمة الله");
+        assert!(!c.on_key(ACCEPT_ALL, Instant::now()).consumed);
     }
 
     #[test]

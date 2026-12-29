@@ -7,7 +7,9 @@ license.workspace = true
 
 [dependencies]
 kammil-core = { path = "../core" }
+kammil-engine = { path = "../engine" }
 kammil-vault = { path = "../vault" }
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
 gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_6"] }
 jiff = "0.2"

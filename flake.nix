@@ -55,12 +55,42 @@
         };
     in
     {
+      packages = lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (system: rec {
+        kammil = nixpkgs.legacyPackages.${system}.callPackage ./packaging/package.nix { };
+        default = kammil;
+      });
+
+      nixosModules.default = import ./packaging/module.nix self;
+
+      checks.x86_64-linux.module =
+        let
+          system = lib.nixosSystem {
+            modules = [
+              self.nixosModules.default
+              {
+                nixpkgs.hostPlatform = "x86_64-linux";
+                system.stateVersion = lib.trivial.release;
+                services.kammil.enable = true;
+              }
+            ];
+          };
+        in
+        pkgs.runCommand "kammil-module" { } ''
+          units=${system.config.environment.etc."systemd/user".source}
+          grep -q "^ExecStart=${self.packages.x86_64-linux.default}/bin/kammil-daemon$" $units/kammil.service
+          grep -q "llama-cpp" $units/kammil.service.d/overrides.conf
+          grep -q "KAMMIL_DICTIONARIES=" $units/kammil.service.d/overrides.conf
+          test -e $units/graphical-session.target.wants/kammil.service
+          touch $out
+        '';
+
       devShells.aarch64-linux.default = cross;
       devShells.x86_64-linux.default = pkgs.mkShell {
         nativeBuildInputs = with pkgs; [
           cargo rustc clippy rustfmt pkg-config
           # Nested, headless test desktop.
-          sway niri grim jq
+          # Plain Sway: the wrapped one starts a D-Bus that needs files in /etc.
+          sway-unwrapped niri grim jq
         ];
         shellHook = ''
           export XDG_DATA_DIRS=${pkgs.adwaita-icon-theme}/share:''${XDG_DATA_DIRS:-/usr/local/share:/usr/share}

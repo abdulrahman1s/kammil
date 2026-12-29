@@ -15,7 +15,12 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail};
-use kammil_core::{Action, Bindings, Config, Controller, Field, Prompt, aids, first_word, journal::Journal};
+use kammil_core::{
+    Action, Bindings, Config, Controller, Field, Prompt, aids,
+    direction::{self, Direction, Sense},
+    first_word,
+    journal::Journal,
+};
 use kammil_engine::Selection;
 use keyboard::Keyboard;
 use mailbox::{News, Window, mailbox};
@@ -67,6 +72,7 @@ struct Pending {
 pub struct State {
     input_method: ZwpInputMethodV2,
     popup: Popup,
+    sense: Sense,
     keyboard: Keyboard,
     grab: Option<ZwpInputMethodKeyboardGrabV2>,
     release_at: Option<Instant>,
@@ -132,6 +138,14 @@ impl State {
             hint = self.pending.hint,
             "field"
         );
+        match &field {
+            Some(field) if !field.secure => {
+                let Caret { x, y, height, .. } = self.popup.caret;
+                self.sense.on_field(&field.before, line_end(&field.after), (x, y), height);
+                self.popup.rtl = self.sense.direction(&field.before) == Direction::Rtl;
+            }
+            _ => self.sense.reset(),
+        }
         let kept = field.as_ref().filter(|_| self.config.collects(&self.window.app_id));
         if let Some(text) = self.journal.on_field(kept) {
             self.scribe.add(self.writing_in.clone(), text);
@@ -176,6 +190,7 @@ impl State {
             }
             News::Window(window) => {
                 self.status.set(|s| s.app_id.clone_from(&window.app_id));
+                self.popup.window = window.width;
                 self.window = window;
             }
             News::Reload => match Config::load(&Config::path()) {
@@ -229,7 +244,9 @@ impl State {
         for action in actions {
             match action {
                 Action::Show(text) => {
-                    self.popup.show(if self.inside { Content::Below(text) } else { Content::Inline(text) }, qh)?;
+                    let base = if self.popup.rtl { Direction::Rtl } else { Direction::Ltr };
+                    let inline = !self.inside && direction::fits_inline(self.controller.before(), &text, base);
+                    self.popup.show(if inline { Content::Inline(text) } else { Content::Below(text) }, qh)?;
                     self.take_grab(qh);
                 }
                 Action::Offer(aid) => {
@@ -286,7 +303,7 @@ impl State {
             self.speller.check(id, &field.before);
         }
         self.in_word = field.before.ends_with(|c: char| c.is_alphanumeric());
-        self.inside = !field.after.lines().next().unwrap_or_default().trim().is_empty();
+        self.inside = !line_end(&field.after);
         if (self.inside && !writing.inside) || (writing.only_word && !self.in_word) {
             return Ok(());
         }
@@ -346,6 +363,11 @@ impl State {
     }
 }
 
+/// Nothing follows the caret on its line.
+fn line_end(after: &str) -> bool {
+    after.lines().next().unwrap_or_default().trim().is_empty()
+}
+
 /// Similar earlier writing. It stays the same while a text grows, as the model
 /// has to read everything after a change again.
 #[derive(Default)]
@@ -387,6 +409,10 @@ fn bindings(config: &Config) -> Bindings {
 }
 
 fn main() -> Result<()> {
+    if std::env::args().nth(1).is_some_and(|arg| arg == "--version") {
+        println!("kammil-daemon {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("KAMMIL_LOG").unwrap_or_else(|_| "info".into()))
         .with_writer(std::io::stderr)
@@ -411,6 +437,7 @@ fn main() -> Result<()> {
     let input_method = methods.get_input_method(&seat, &qh, ());
     let mut state = State {
         popup: Popup::new(&compositor, &subcompositor, &shm, &input_method, &qh)?,
+        sense: Sense::default(),
         keyboard: Keyboard::new(keyboards.create_virtual_keyboard(&seat, &qh, ())),
         input_method,
         grab: None,
@@ -514,7 +541,7 @@ impl Dispatch<ZwpInputPopupSurfaceV2, ()> for State {
         if let zwp_input_popup_surface_v2::Event::TextInputRectangle { x, y, width, height } = event {
             let caret = Caret { x, y, width, height };
             debug!(?caret);
-            if let Err(error) = state.popup.set_caret(caret, &state.input_method, qh) {
+            if let Err(error) = state.popup.set_caret(caret, qh) {
                 warn!("{error:#}");
             }
         }
