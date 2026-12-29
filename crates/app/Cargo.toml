@@ -1,0 +1,15 @@
+[package]
+name = "kammil-app"
+description = "Settings window"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kammil-core = { path = "../core" }
+kammil-vault = { path = "../vault" }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_6"] }
+jiff = "0.2"
+pangocairo = "0.22"
+serde_json = "1"

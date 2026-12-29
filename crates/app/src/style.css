@@ -1,0 +1,11 @@
+.page-icon { color: white; border-radius: 7px; padding: 5px; -gtk-icon-size: 16px; }
+.page-icon.setup { background: #c64600; }
+.page-icon.general { background: #6f6e74; }
+.page-icon.personalization { background: #6e4fd0; }
+.page-icon.shortcuts { background: #9a3fb0; }
+.page-icon.apps { background: #b8283a; }
+.page-icon.statistics { background: #12748a; }
+.page-icon.about { background: #1c62bd; }
+.figure { font-size: 1.5em; font-weight: 700; }
+.instructions { padding: 12px; }
+.keycap { padding: 2px 10px; min-width: 14px; border-radius: 6px; font-weight: 600; background: alpha(currentColor, 0.1); }

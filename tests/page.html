@@ -1,0 +1,9 @@
+<!doctype html><meta charset=utf-8><title>page</title>
+<body style="font:18px sans-serif;margin:40px">
+<textarea id=t autofocus style="font:18px sans-serif;width:600px;height:120px"></textarea>
+<p><div id=e contenteditable style="font:28px serif;border:1px solid #999;padding:8px;width:600px"></div>
+<p><input id=p type=password>
+<script>
+for (const f of [t, e, p]) f.oninput = () => document.title = f.id + ':' + (f.value ?? f.innerText);
+document.getElementById(location.hash.slice(1) || 't').focus();
+</script>

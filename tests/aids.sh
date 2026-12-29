@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Emoji, corrections, other words and hints inside a line.
+#   SHOTS=folder nix develop -c tests/aids.sh [view|entry]
+cd "$(dirname "$0")/.." && . tests/desktop.sh
+kind=${1:-view}
+shots=${SHOTS:-$work}
+failed=0
+expect() { # NAME WANTED
+  local got i
+  for i in $(seq 60); do
+    got=$(cat "$work/text"); [ "$got" = "$2" ] && { echo "ok   $1"; return; }
+    sleep 0.05
+  done
+  echo "FAIL $1: wanted '$2', got '$got'"; failed=1
+}
+vkey() { outer "$bin/vkey" --delay 30 "$@"; }
+shot() { sleep 0.4; inner grim "$shots/$kind-$1.png"; }
+KAMMIL_LOG=debug KAMMIL_FIXED="${FIXED- and more words}" inner "$bin/kammil-daemon" 2> "$work/daemon.log" &
+wait_for 5 grep -q ready "$work/daemon.log"
+inner "$bin/textwin" "$kind" "$work/text" 2> "$work/textwin.log" &
+wait_for 10 sh -c "tail -n 3 '$work/daemon.log' | grep -q 'active=true'"
+
+vkey 'I will recieve '; wait_for 10 grep -q 'spelling.*useful=true' "$work/daemon.log"; shot typo
+vkey '<Tab>'; expect "Tab corrects a word" "I will receive "
+vkey 'it :tad'; shot emoji
+vkey '<Tab>'; expect "Tab inserts an emoji" "I will receive it 🎉"
+vkey ' :smil'; sleep 0.2; vkey '<Down>'; sleep 0.1; vkey '<Down>'; shot emoji-second; vkey '<Tab>'
+sleep 0.4; got=$(cat "$work/text"); rest=${got#I will receive it 🎉 }
+[ "$rest" != "$got" ] && [ -n "$rest" ] && [[ $rest != *:* ]] && echo "ok   arrow keys choose ($rest)" || { echo "FAIL arrow keys: '$got'"; failed=1; }
+vkey '<Ctrl+a>' '<Backspace>'; sleep 0.2
+vkey 'a good day'; sleep 0.2; vkey '<Ctrl+Left>'; sleep 0.1; vkey '<Left>'; sleep 0.1; vkey '<Ctrl+Shift+Left>'; sleep 0.7; shot words
+vkey '2'; expect "a number swaps the selected word" "a second day"
+vkey '<End>'; vkey '<Ctrl+Left>'; sleep 0.1; vkey '<Left>'; sleep 0.3; shot inside
+vkey '<Tab>'; expect "a hint inside a line" "a second and day"
+exit $failed

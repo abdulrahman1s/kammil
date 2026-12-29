@@ -1,0 +1,25 @@
+name: Set up
+description: Nix, the dev shell and compiled dependencies, from caches where possible
+inputs:
+  job:
+    description: Keeps the compiled dependencies of each job apart
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+    - name: Cache the Nix store
+      uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+      with:
+        primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}
+        restore-prefixes-first-match: nix-${{ runner.os }}-
+        gc-max-store-size-linux: 5G
+    - name: Load the dev shell
+      shell: bash
+      run: nix develop -c true
+    - name: Cache compiled dependencies
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        # The compiler comes from the flake, which this action cannot see.
+        key: ${{ inputs.job }}-${{ hashFiles('flake.lock') }}
+        save-if: ${{ github.ref == 'refs/heads/main' }}

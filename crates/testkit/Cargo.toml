@@ -1,0 +1,14 @@
+[package]
+name = "kammil-testkit"
+description = "Programs for the end-to-end tests; not installed"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1"
+gtk4 = "0.11"
+rustix = { version = "1", features = ["fs"] }
+wayland-client = "0.31"
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+xkbcommon = "0.8"

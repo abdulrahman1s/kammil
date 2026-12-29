@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Run cargo on the build box: sync the sources there, build for x86-64, and
+# bring finished programs back to target/bb/. Tests are built there, run here.
+#   scripts/bb build [--release] | test | clippy ...
+#   KAMMIL_BIN=target/bb/debug scripts/e2e
+set -euo pipefail
+cd "$(dirname "$0")/.."
+host=${KAMMIL_BUILD_HOST:-buildbox}
+dir=kammil
+rsync -a --delete --exclude=/target --exclude=/models --exclude=/.git --exclude=/.direnv ./ "$host:$dir/"
+printf -v args '%q ' "$@"
+[ "$1" = test ] && args+="--no-run"
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+ssh -T "$host" "cd $dir && PATH=\$HOME/.cargo/bin:\$PATH nix develop path:. -c cargo $args" 2>&1 | tee "$log"
+rsync -a "$host:$dir/Cargo.lock" ./
+from=target/x86_64-unknown-linux-gnu
+mkdir -p target/bb
+case $1 in
+  build)
+    rsync -a --include='/*/' --exclude='/*/*/' --exclude='*.d' --exclude='*.rlib' --exclude='.*' --exclude=deps "$host:$dir/$from/" target/bb/ ;;
+  test)
+    tests=$(sed -n "s|.*Executable.*($from/\(.*\))|\1|p" "$log")
+    rsync -a --files-from=- "$host:$dir/$from/" target/bb/ <<< "$tests"
+    status=0
+    for test in $tests; do echo "== $test"; "target/bb/$test" --quiet || status=1; done
+    exit $status ;;
+esac

@@ -1,0 +1,7 @@
+[http]
+# crates.io connections sometimes stall; give up on them quickly and retry.
+multiplexing = false
+timeout = 5
+
+[net]
+retry = 10

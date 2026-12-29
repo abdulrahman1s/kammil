@@ -1,0 +1,457 @@
+use std::time::{Duration, Instant};
+
+use crate::{
+    aids::{Aid, Kind, finished_word, selected_word},
+    text::{appended, first_word},
+};
+
+/// The text field that has the keyboard, as far as the app describes it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Field {
+    pub before: String,
+    pub after: String,
+    /// Text between `before` and `after`; typing would replace it.
+    pub selected: String,
+    /// A password or other field that must never be read.
+    pub secure: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Mods {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub logo: bool,
+}
+
+/// A key press. `sym` is an XKB keysym, so a binding follows the character on
+/// the active layout and not the position of the key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Key {
+    pub sym: u32,
+    pub mods: Mods,
+}
+
+pub type Binding = Key;
+
+#[derive(Debug, Clone)]
+pub struct Bindings {
+    pub accept_word: Binding,
+    pub accept_all: Binding,
+    pub dismiss: Binding,
+}
+
+impl Default for Bindings {
+    fn default() -> Self {
+        let plain = |sym| Key { sym, mods: Mods::default() };
+        Self {
+            accept_word: plain(0xff09), // Tab
+            accept_all: plain(0x60),    // grave
+            dismiss: plain(0xff1b),     // Escape
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    /// Draw this text at the caret.
+    Show(String),
+    /// List these below the caret.
+    Offer(Aid),
+    Hide,
+    /// Insert text at the caret. `first` is false for further words of a hint.
+    Commit {
+        text: String,
+        first: bool,
+    },
+    /// Replace the selection, or this many bytes before the caret.
+    Replace {
+        bytes: usize,
+        text: String,
+    },
+    /// Ask for a completion. The answer comes back with the same id.
+    Request {
+        id: u64,
+        field: Field,
+    },
+    /// A word was finished while the hint still fits. An aid may come back
+    /// with this id.
+    Check {
+        id: u64,
+        before: String,
+    },
+    /// The last request is no longer wanted.
+    Cancel,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Response {
+    /// The key was used here and must not reach the app.
+    pub consumed: bool,
+    pub actions: Vec<Action>,
+}
+
+/// After Escape the field stays quiet for this long.
+const PAUSE: Duration = Duration::from_secs(5);
+
+/// Decides what to show, insert and ask for. It performs nothing itself.
+#[derive(Debug, Default)]
+pub struct Controller {
+    pub bindings: Bindings,
+    field: Option<Field>,
+    hint: String,
+    aid: Option<Aid>,
+    last_id: u64,
+    waiting: bool,
+    /// A part of the hint was already inserted.
+    taken: bool,
+    /// Text before the caret as it was before our own insertion. The app may
+    /// report it once more before it has handled the insertion.
+    stale: Option<String>,
+    paused_until: Option<Instant>,
+}
+
+impl Controller {
+    pub fn new(bindings: Bindings) -> Self {
+        Self { bindings, ..Default::default() }
+    }
+
+    pub fn hint(&self) -> Option<&str> {
+        (!self.hint.is_empty()).then_some(self.hint.as_str())
+    }
+
+    /// The app reported its text, or (`None`) no text field is focused.
+    pub fn on_field(&mut self, field: Option<Field>, now: Instant) -> Vec<Action> {
+        let mut actions = Vec::new();
+        let Some(new) = field.filter(|f| !f.secure) else {
+            self.field = None;
+            self.stale = None;
+            self.paused_until = None;
+            self.drop_hint(&mut actions);
+            return actions;
+        };
+
+        let old = self.field.take();
+        if let Some(old) = &old {
+            if *old == new {
+                self.stale = None;
+                self.field = Some(new);
+                return actions;
+            }
+            if self.stale.as_deref() == Some(new.before.as_str()) {
+                self.field = Some(old.clone());
+                return actions;
+            }
+            let same_place = new.selected.is_empty() && old.after == new.after;
+            if let Some(typed) = appended(&old.before, &new.before).filter(|_| same_place) {
+                if typed.is_empty() {
+                    // Only the reported window changed.
+                    self.field = Some(new);
+                    return actions;
+                }
+                if let Some(rest) = self.hint.strip_prefix(typed).filter(|r| !r.is_empty()) {
+                    self.hint = rest.to_owned();
+                    actions.push(Action::Show(self.hint.clone()));
+                    if typed.ends_with(char::is_whitespace) && finished_word(&new.before).is_some() {
+                        actions.push(Action::Check { id: self.last_id, before: new.before.clone() });
+                    }
+                    self.stale = None;
+                    self.field = Some(new);
+                    return actions;
+                }
+            }
+        }
+
+        self.stale = None;
+        self.drop_hint(&mut actions);
+        self.field = Some(new);
+        self.request(now, &mut actions);
+        actions
+    }
+
+    pub fn on_completion(&mut self, id: u64, text: &str) -> Vec<Action> {
+        if !self.waiting || id != self.last_id || self.field.is_none() || self.aid.is_some() || text.is_empty() {
+            return Vec::new();
+        }
+        self.hint = text.to_owned();
+        self.taken = false;
+        vec![Action::Show(self.hint.clone())]
+    }
+
+    /// An aid goes before a hint: a mistake should not stay behind.
+    pub fn on_aid(&mut self, id: u64, aid: Aid) -> Vec<Action> {
+        let fits = |field: &Field| match aid.kind {
+            Kind::Words => field.selected == aid.old,
+            _ => field.before.ends_with(&aid.old),
+        };
+        if id != self.last_id || self.taken || !self.field.as_ref().is_some_and(fits) {
+            return Vec::new();
+        }
+        self.hint.clear();
+        self.aid = Some(aid.clone());
+        vec![Action::Offer(aid)]
+    }
+
+    fn on_aid_key(&mut self, key: Key, now: Instant) -> Response {
+        let mut actions = Vec::new();
+        let Some(aid) = &mut self.aid else { return Response::default() };
+        let plain = key.mods == Mods::default();
+        let last = aid.choices.len() - 1;
+        let number = if plain && aid.kind == Kind::Words { digit(key.sym).filter(|n| *n <= last) } else { None };
+        if key == self.bindings.dismiss {
+            self.paused_until = Some(now + PAUSE);
+            self.drop_hint(&mut actions);
+            return Response { consumed: true, actions };
+        } else if plain && last > 0 && matches!(key.sym, UP | DOWN) {
+            aid.selected =
+                if key.sym == DOWN { (aid.selected + 1) % (last + 1) } else { (aid.selected + last) % (last + 1) };
+            return Response { consumed: true, actions: vec![Action::Offer(aid.clone())] };
+        } else if key != self.bindings.accept_word && number.is_none() {
+            return Response::default();
+        }
+        let text = aid.choices[number.unwrap_or(aid.selected)].text.clone();
+        let mut bytes = 0;
+        let kind = aid.kind;
+        if let Some(field) = &mut self.field {
+            let old = field.before.clone();
+            if kind == Kind::Words {
+                field.selected.clear();
+            } else if field.before.ends_with(&aid.old) {
+                bytes = aid.old.len();
+                field.before.truncate(old.len() - bytes);
+            }
+            field.before.push_str(&text);
+            self.stale = Some(old);
+        }
+        self.drop_hint(&mut actions);
+        actions.push(Action::Replace { bytes, text });
+        self.request(now, &mut actions);
+        Response { consumed: true, actions }
+    }
+
+    pub fn on_key(&mut self, key: Key, now: Instant) -> Response {
+        if self.aid.is_some() {
+            return self.on_aid_key(key, now);
+        }
+        let mut actions = Vec::new();
+        if self.hint.is_empty() {
+            return Response::default();
+        }
+        let accepted = if key == self.bindings.accept_word {
+            first_word(&self.hint).0.to_owned()
+        } else if key == self.bindings.accept_all {
+            self.hint.clone()
+        } else if key == self.bindings.dismiss {
+            self.paused_until = Some(now + PAUSE);
+            self.drop_hint(&mut actions);
+            return Response { consumed: true, actions };
+        } else {
+            return Response::default();
+        };
+
+        self.hint.drain(..accepted.len());
+        if let Some(field) = &mut self.field {
+            self.stale.get_or_insert_with(|| field.before.clone());
+            field.before.push_str(&accepted);
+        }
+        let first = !std::mem::replace(&mut self.taken, true);
+        actions.push(Action::Commit { text: accepted, first });
+        if self.hint.is_empty() {
+            self.drop_hint(&mut actions);
+            actions.push(Action::Hide);
+            self.request(now, &mut actions);
+        } else {
+            actions.push(Action::Show(self.hint.clone()));
+        }
+        Response { consumed: true, actions }
+    }
+
+    fn request(&mut self, now: Instant, actions: &mut Vec<Action>) {
+        let Some(field) = &self.field else { return };
+        let nothing = if field.selected.is_empty() {
+            // Inside a word there is nothing to add.
+            field.before.trim().is_empty() || field.after.starts_with(char::is_alphanumeric)
+        } else {
+            selected_word(&field.selected).is_none()
+        };
+        if nothing {
+            return;
+        }
+        if self.paused_until.is_some_and(|until| now < until) {
+            return;
+        }
+        self.paused_until = None;
+        self.last_id += 1;
+        self.waiting = true;
+        self.taken = false;
+        actions.push(Action::Request { id: self.last_id, field: field.clone() });
+    }
+
+    fn drop_hint(&mut self, actions: &mut Vec<Action>) {
+        if std::mem::take(&mut self.waiting) {
+            actions.push(Action::Cancel);
+        }
+        if self.aid.take().is_some() || !self.hint.is_empty() {
+            self.hint.clear();
+            actions.push(Action::Hide);
+        }
+    }
+}
+
+const UP: u32 = 0xff52;
+const DOWN: u32 = 0xff54;
+
+/// 0 for the key 1, and so on; also on the number pad and in Arabic.
+fn digit(sym: u32) -> Option<usize> {
+    [0x31, 0xffb1, 0x100_0661].into_iter().find_map(|one| sym.checked_sub(one).filter(|n| *n < 9)).map(|n| n as usize)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::aids::{Choice, emoji};
+
+    const TAB: u32 = 0xff09;
+
+    fn key(sym: u32) -> Key {
+        Key { sym, mods: Mods::default() }
+    }
+
+    fn field(before: &str) -> Option<Field> {
+        Some(Field { before: before.into(), ..Default::default() })
+    }
+
+    /// A controller showing `hint` after `before`.
+    fn showing(before: &str, hint: &str) -> Controller {
+        let mut c = Controller::default();
+        let actions = c.on_field(field(before), Instant::now());
+        let Some(Action::Request { id, .. }) = actions.last() else { panic!("{actions:?}") };
+        assert_eq!(c.on_completion(*id, hint), [Action::Show(hint.into())]);
+        c
+    }
+
+    #[test]
+    fn typing_the_hint_consumes_it() {
+        let mut c = showing("Thanks", " for the reply");
+        // The hint fits, but the word before it may be misspelt.
+        assert_eq!(
+            c.on_field(field("Thanks "), Instant::now()),
+            [Action::Show("for the reply".into()), Action::Check { id: 1, before: "Thanks ".into() }]
+        );
+        assert_eq!(c.on_field(field("Thanks f"), Instant::now()), [Action::Show("or the reply".into())]);
+    }
+
+    #[test]
+    fn typing_something_else_asks_again() {
+        let mut c = showing("Thanks", " for the reply");
+        let actions = c.on_field(field("Thanks!"), Instant::now());
+        assert!(matches!(&actions[..], [Action::Cancel, Action::Hide, Action::Request { id: 2, .. }]), "{actions:?}");
+        assert_eq!(c.on_completion(1, "late"), []);
+    }
+
+    #[test]
+    fn tab_takes_one_word_at_a_time() {
+        let now = Instant::now();
+        let mut c = showing("Thanks", " for the");
+        assert_eq!(
+            c.on_key(key(TAB), now).actions,
+            [Action::Commit { text: " for".into(), first: true }, Action::Show(" the".into())]
+        );
+        // The app repeats the old text, then reports ours: nothing changes.
+        assert_eq!(c.on_field(field("Thanks"), now), []);
+        assert_eq!(c.on_field(field("Thanks for"), now), []);
+        let r = c.on_key(key(TAB), now);
+        assert!(r.consumed);
+        assert_eq!(r.actions[0], Action::Commit { text: " the".into(), first: false });
+        assert!(matches!(r.actions.last(), Some(Action::Request { field, .. }) if field.before == "Thanks for the"));
+        // With nothing showing, Tab belongs to the app.
+        assert!(!c.on_key(key(TAB), now).consumed);
+    }
+
+    #[test]
+    fn other_keys_and_modifiers_pass() {
+        let mut c = showing("Thanks", " for");
+        let shift_tab = Key { sym: TAB, mods: Mods { shift: true, ..Default::default() } };
+        assert_eq!(c.on_key(shift_tab, Instant::now()), Response::default());
+        assert_eq!(c.on_key(key(0x5c0), Instant::now()), Response::default()); // Arabic thal on the ` key
+    }
+
+    #[test]
+    fn escape_pauses_the_field() {
+        let now = Instant::now();
+        let mut c = showing("Thanks", " for");
+        assert!(c.on_key(key(0xff1b), now).consumed);
+        assert_eq!(c.on_field(field("Thanks "), now), []);
+        assert!(!c.on_field(field("Thanks a"), now + PAUSE).is_empty());
+    }
+
+    #[test]
+    fn passwords_and_selections_are_left_alone() {
+        let now = Instant::now();
+        let mut c = Controller::default();
+        assert_eq!(c.on_field(Some(Field { before: "hunter2".into(), secure: true, ..Default::default() }), now), []);
+        assert_eq!(
+            c.on_field(Some(Field { before: "abc".into(), selected: "two words".into(), ..Default::default() }), now),
+            []
+        );
+        assert_eq!(c.on_field(field(""), now), []);
+    }
+
+    fn words(old: &str, new: &[&str]) -> Aid {
+        let choice = |w: &&str| Choice { label: w.to_string(), text: w.to_string() };
+        Aid::new(Kind::Words, old, new.iter().map(choice).collect()).unwrap()
+    }
+
+    #[test]
+    fn an_emoji_replaces_its_shortcode() {
+        let now = Instant::now();
+        let mut c = Controller::default();
+        c.on_field(field("Nice :tada"), now);
+        let aid = emoji("Nice :tada").unwrap();
+        assert_eq!(c.on_aid(1, aid.clone()), [Action::Offer(aid)]);
+        assert_eq!(c.on_completion(1, " late hint"), []);
+        // Digits belong to the shortcode.
+        assert!(!c.on_key(key(0x31), now).consumed);
+        let r = c.on_key(key(TAB), now);
+        assert!(r.actions.contains(&Action::Replace { bytes: 5, text: "🎉".into() }), "{r:?}");
+        assert!(matches!(r.actions.last(), Some(Action::Request { field, .. }) if field.before == "Nice 🎉"));
+        assert_eq!(c.on_field(field("Nice :tada"), now), []);
+        assert_eq!(c.on_field(field("Nice 🎉"), now), []);
+    }
+
+    #[test]
+    fn a_number_picks_a_word() {
+        let now = Instant::now();
+        let mut c = Controller::default();
+        let selected =
+            Field { before: "a ".into(), selected: "good".into(), after: " day".into(), ..Default::default() };
+        assert!(matches!(&c.on_field(Some(selected), now)[..], [Action::Request { id: 1, .. }]));
+        c.on_aid(1, words("good", &["nice", "fine"]));
+        assert_eq!(c.on_key(key(0x33), now), Response::default());
+        assert!(matches!(&c.on_key(key(DOWN), now).actions[..], [Action::Offer(aid)] if aid.selected == 1));
+        let r = c.on_key(key(0x31), now);
+        assert!(r.consumed && r.actions.contains(&Action::Replace { bytes: 0, text: "nice".into() }), "{r:?}");
+    }
+
+    #[test]
+    fn an_aid_covers_a_hint_and_goes_when_typing() {
+        let now = Instant::now();
+        let mut c = showing("I recieve ", "it");
+        let typo = Aid { kind: Kind::Typo, ..words("recieve ", &["receive "]) };
+        c.on_aid(1, typo.clone());
+        let actions = c.on_field(field("I recieve i"), now);
+        assert!(actions.contains(&Action::Hide) && matches!(actions.last(), Some(Action::Request { id: 2, .. })));
+        assert_eq!(c.on_aid(1, typo.clone()), []);
+        assert_eq!(c.on_aid(2, typo), [], "it no longer fits");
+        assert_eq!(
+            c.on_field(Some(Field { before: "ab".into(), after: "cd".into(), ..Default::default() }), now),
+            [Action::Cancel]
+        );
+    }
+
+    #[test]
+    fn leaving_the_field_hides() {
+        let mut c = showing("Thanks", " for");
+        assert_eq!(c.on_field(None, Instant::now()), [Action::Cancel, Action::Hide]);
+    }
+}

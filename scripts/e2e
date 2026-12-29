@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Runs the end-to-end tests in parallel and prints their reports.
+cd "$(dirname "$0")/.."
+out=${SHOTS:-$(mktemp -d)}
+for kind in view entry; do timeout 55 tests/hint.sh $kind > "$out/$kind.log" 2>&1 & jobs+=($!); done
+status=0
+for job in "${jobs[@]}"; do wait "$job" || status=1; done
+for kind in view entry; do echo "== $kind"; cat "$out/$kind.log"; done
+exit $status
