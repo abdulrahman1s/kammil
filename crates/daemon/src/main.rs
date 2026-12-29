@@ -18,7 +18,7 @@ use anyhow::{Context as _, Result, bail};
 use kammil_core::{
     Action, Bindings, Config, Controller, Field, Prompt, aids,
     direction::{self, Direction, Sense},
-    first_word,
+    first_word, introduction,
     journal::Journal,
 };
 use kammil_engine::Selection;
@@ -52,6 +52,8 @@ use wayland_protocols_misc::{
     },
 };
 
+/// The settings app, where the instructions are written.
+const SETTINGS: &str = "io.github.abdulrahman1s.Kammil.Settings";
 /// The keyboard is given back once nothing was shown or typed for this long.
 /// Giving it back between two quick key presses could lose the second one.
 const GRAB_LINGER: Duration = Duration::from_millis(300);
@@ -229,19 +231,18 @@ impl State {
         if config.context.history && (!config.ai.service.is_cloud() || config.context.cloud_history) {
             notes.extend_from_slice(self.examples.get(&self.scribe, &self.window.app_id, &field.before));
         }
-        notes.push(config.instructions.clone());
-        if let Some(app) = config.apps.get(&self.window.app_id) {
-            notes.push(app.instructions.clone());
+        // Where the instructions are written, a model would see them twice and
+        // go on as it did the first time: with our introduction.
+        if self.window.app_id != SETTINGS {
+            notes.push(config.instructions.clone());
+            if let Some(app) = config.apps.get(&self.window.app_id) {
+                notes.push(app.instructions.clone());
+            }
         }
         let title = self.window.title.trim();
         let wanted = config.context.window && (!config.ai.service.is_cloud() || config.context.cloud_window);
-        // On its own, a title is something that a model likes to repeat. With
-        // nothing at all, it continues some web page.
-        notes.push(if wanted && !title.is_empty() && !names_text(title, &field.before) {
-            format!("What follows was typed into the window “{title}”.")
-        } else {
-            "What follows is a message that somebody is typing.".to_owned()
-        });
+        let title = (wanted && !title.is_empty() && !names_text(title, &field.before)).then_some(title);
+        notes.push(introduction(title));
         notes.retain(|note| !note.trim().is_empty());
         Prompt { before: field.before, after: field.after, notes }
     }

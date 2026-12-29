@@ -10,6 +10,28 @@ pub struct Prompt {
     pub notes: Vec<String>,
 }
 
+/// The note that comes right before the text. On its own, a window title is
+/// something that a model likes to repeat; with nothing at all, it continues
+/// some web page.
+pub fn introduction(title: Option<&str>) -> String {
+    match title {
+        Some(title) => format!("What follows was typed into the window “{title}”."),
+        None => "What follows is a message that somebody is typing.".to_owned(),
+    }
+}
+
+/// Whether the hint, with the words before it, says our own introduction again.
+fn introduces(before: &str, hint: &str) -> bool {
+    let start = before.char_indices().rev().nth(60).map_or(0, |(i, _)| i);
+    let text = format!("{}{hint}", &before[start..]);
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let hint = hint.trim().to_lowercase();
+    ["what follows was typed", "what follows is a message that"].iter().any(|ours| {
+        // Also when cut off early, as in " What follows was".
+        words.contains(ours) || (hint.starts_with("what follows") && ours.starts_with(&hint))
+    })
+}
+
 /// A base model continues a document, so the prompt is one that ends near the
 /// caret. Models read text in chunks such as " reply"; one that stops at
 /// " rep" confuses them. So the word being typed, with the space before it, is
@@ -63,7 +85,11 @@ pub fn hint(prompt: &Prompt, raw: &str, typed: &str, cut_off: bool) -> Option<St
         text.truncate(text.trim_end_matches(['.', '!', '?', '؟']).len());
     }
     let words: Vec<&str> = text.split_whitespace().collect();
-    if !text.chars().any(char::is_alphanumeric) || loops(&words) || echoes(&words, &prompt.before) {
+    if !text.chars().any(char::is_alphanumeric)
+        || loops(&words)
+        || echoes(&words, &prompt.before)
+        || introduces(&prompt.before, &text)
+    {
         return None;
     }
     Some(text.trim_end().to_owned())
@@ -188,6 +214,18 @@ mod tests {
     fn useless_answers_are_dropped() {
         assert_eq!(hint(&at("It is", ""), " very very very good", "", false), None);
         assert_eq!(hint(&at("see you at the office. I will", ""), " see you at the", "", false), None);
+    }
+
+    #[test]
+    fn our_own_introduction_is_never_a_hint() {
+        let said = |before: &str, raw: &str| hint(&at(before, ""), raw, "", false);
+        for note in [introduction(Some("Kammil")), introduction(None)] {
+            assert_eq!(said("I am 21 years old.", &format!(" {note}")), None);
+            assert_eq!(said("I am 21 years old.\nWhat", note.strip_prefix("What").unwrap()), None);
+        }
+        assert_eq!(said("Thanks.", " What follows was"), None);
+        assert_eq!(said("Thanks.", " What follows is the list").as_deref(), Some(" What follows is the list"));
+        assert_eq!(said("There", " is a message that I missed").as_deref(), Some(" is a message that I missed"));
     }
 
     #[test]
