@@ -5,7 +5,10 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{controller::Field, text::appended};
+use crate::{
+    controller::Field,
+    text::{appended, mostly_arabic},
+};
 
 /// One stretch of writing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,11 +97,14 @@ pub fn similar(records: &[Record], app: &str, before: &str) -> Vec<String> {
         *known.entry(word).or_default() += 1;
     }
     let total = records.len() as f64;
+    let language = mostly_arabic(before);
     let mut best: Vec<(f64, usize)> = records
         .iter()
         .zip(&sets)
         .enumerate()
         .filter(|(_, (r, _))| !before.contains(r.text.as_str()))
+        // One in another language makes the model go on in that language.
+        .filter(|(_, (r, _))| language.is_none() || mostly_arabic(&r.text) == language)
         .map(|(i, (record, set))| {
             // A shared rare word says more than a shared common one.
             let shared: f64 =
@@ -181,5 +187,14 @@ mod tests {
         let found = similar(&records, "mail", "Hello, please find the invoice");
         assert_eq!((found.len(), found[2].as_str()), (3, records[0].text.as_str()));
         assert_eq!(similar(&[], "mail", "Hello"), [""; 0]);
+    }
+
+    #[test]
+    fn only_in_the_same_language() {
+        let record = |text: &str| Record { time: 0, app: "chat".into(), text: text.into() };
+        let records = [record("hello my name is Omar"), record("ابعتلي ال file النهائي لو سمحت")];
+        assert_eq!(similar(&records, "chat", "السلام عليكم ي"), [records[1].text.as_str()]);
+        assert_eq!(similar(&records, "chat", "good morning, I"), [records[0].text.as_str()]);
+        assert_eq!(similar(&records, "chat", "").len(), 2);
     }
 }

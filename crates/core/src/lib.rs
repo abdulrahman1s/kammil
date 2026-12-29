@@ -12,4 +12,4 @@ mod text;
 pub use complete::{Prompt, document, first_sentence, hint, introduction};
 pub use config::Config;
 pub use controller::{Action, Binding, Bindings, Controller, Field, Key, Mods, Response};
-pub use text::{appended, first_word};
+pub use text::{appended, first_word, mostly_arabic};

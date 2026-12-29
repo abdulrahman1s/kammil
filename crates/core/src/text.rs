@@ -6,6 +6,17 @@ pub fn first_word(text: &str) -> (&str, &str) {
     text.split_at(end)
 }
 
+fn arabic(c: char) -> bool {
+    matches!(c, '\u{620}'..='\u{64a}' | '\u{66e}'..='\u{6d3}')
+}
+
+/// Whether the text is mostly Arabic, or nothing if it has no letters. An
+/// English word here and there does not change that, nor the other way round.
+pub fn mostly_arabic(text: &str) -> Option<bool> {
+    let letters = text.chars().filter(|c| c.is_alphabetic()).count();
+    (letters > 0).then(|| text.chars().filter(|&c| arabic(c)).count() * 2 >= letters)
+}
+
 /// The most text one step (a key press, an accepted hint, a paste) may add and
 /// still count as "the user continued typing".
 const MAX_STEP: usize = 256;

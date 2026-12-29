@@ -1,5 +1,7 @@
 //! What a model is asked, and what of its answer is worth showing.
 
+use crate::text::mostly_arabic;
+
 /// Everything a completion may be based on.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Prompt {
@@ -12,9 +14,12 @@ pub struct Prompt {
 
 /// The note that comes right before the text. On its own, a window title is
 /// something that a model likes to repeat; with nothing at all, it continues
-/// some web page.
-pub fn introduction(title: Option<&str>) -> String {
+/// some web page. It is in the language of the text, or the model may go on in
+/// English, or translate.
+pub fn introduction(title: Option<&str>, before: &str) -> String {
     match title {
+        // Titles are often English, which has the same effect.
+        _ if mostly_arabic(before) == Some(true) => "النص التالي رسالة يكتبها شخص.".to_owned(),
         Some(title) => format!("What follows was typed into the window “{title}”."),
         None => "What follows is a message that somebody is typing.".to_owned(),
     }
@@ -26,9 +31,9 @@ fn introduces(before: &str, hint: &str) -> bool {
     let text = format!("{}{hint}", &before[start..]);
     let words = text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
     let hint = hint.trim().to_lowercase();
-    ["what follows was typed", "what follows is a message that"].iter().any(|ours| {
+    ["what follows was typed", "what follows is a message that", "النص التالي رسالة"].iter().any(|ours| {
         // Also when cut off early, as in " What follows was".
-        words.contains(ours) || (hint.starts_with("what follows") && ours.starts_with(&hint))
+        words.contains(ours) || (hint.contains(' ') && ours.starts_with(&hint))
     })
 }
 
@@ -78,7 +83,7 @@ pub fn hint(prompt: &Prompt, raw: &str, typed: &str, cut_off: bool) -> Option<St
     if prompt.before.ends_with(char::is_whitespace) {
         text = text.trim_start().to_owned();
     }
-    text = limit_words(own_script(first_sentence(&text), &prompt.before));
+    text = limit_words(own_language(own_script(first_sentence(&text), &prompt.before), &prompt.before));
     text = without_following(&text, &prompt.after).to_owned();
     // No full stop where the sentence goes on.
     if prompt.after.trim_start_matches(' ').starts_with(|c: char| c.is_alphabetic() && !c.is_uppercase()) {
@@ -110,6 +115,32 @@ fn own_script<'a>(text: &'a str, before: &str) -> &'a str {
         return text;
     }
     text.find(east_asian).map_or(text, |i| &text[..i])
+}
+
+/// More English words than this in a row are not Arabic mixed with English.
+const MAX_ENGLISH: usize = 2;
+
+/// After Arabic, models like to add a translation or go on in English.
+fn own_language<'a>(text: &'a str, before: &str) -> &'a str {
+    let latin = |word: &str| mostly_arabic(word) == Some(false);
+    let switched = before.split_whitespace().next_back().is_some_and(latin);
+    if mostly_arabic(before) != Some(true) || switched {
+        return text;
+    }
+    let end = |i: usize| text[..i].trim_end_matches([' ', '(', '[', '"', '“', '”', '-', '–']);
+    let mut run = (0, 0); // where English words began, and how many there are
+    let mut at = 0;
+    for word in text.split_inclusive(char::is_whitespace) {
+        match mostly_arabic(word) {
+            Some(false) if word.starts_with(['(', '[']) => return end(at),
+            Some(false) if run.1 == MAX_ENGLISH => return end(run.0),
+            Some(false) => run = (if run.1 == 0 { at } else { run.0 }, run.1 + 1),
+            Some(true) => run = (0, 0),
+            None => {}
+        }
+        at += word.len();
+    }
+    text
 }
 
 /// At most `MAX_WORDS`, preferring to stop where a clause ends.
@@ -219,13 +250,27 @@ mod tests {
     #[test]
     fn our_own_introduction_is_never_a_hint() {
         let said = |before: &str, raw: &str| hint(&at(before, ""), raw, "", false);
-        for note in [introduction(Some("Kammil")), introduction(None)] {
+        for note in [introduction(Some("Kammil"), "I am"), introduction(None, "")] {
             assert_eq!(said("I am 21 years old.", &format!(" {note}")), None);
             assert_eq!(said("I am 21 years old.\nWhat", note.strip_prefix("What").unwrap()), None);
         }
+        assert_eq!(said("شكرا.", &format!(" {}", introduction(Some("Chat"), "شكرا."))), None);
         assert_eq!(said("Thanks.", " What follows was"), None);
         assert_eq!(said("Thanks.", " What follows is the list").as_deref(), Some(" What follows is the list"));
         assert_eq!(said("There", " is a message that I missed").as_deref(), Some(" is a message that I missed"));
+    }
+
+    #[test]
+    fn arabic_goes_on_in_arabic() {
+        let said = |before: &str, raw: &str| hint(&at(before, ""), raw, "", false);
+        assert_eq!(said("السلام عليكم ي", " hello my name is"), None);
+        assert_eq!(said("السلام عليكم ", "(As-salamu alaykum) - This is"), None);
+        assert_eq!(said("ازيك عامل", " ايه؟” (How are you?)").as_deref(), Some(" ايه؟"));
+        assert_eq!(said("انا بعت لك ال", " file النهائي امبارح").as_deref(), Some(" file النهائي امبارح"));
+        assert_eq!(said("محتاج اعمل", " pull request قبل بكرة").as_deref(), Some(" pull request قبل بكرة"));
+        // The user went over to English.
+        assert_eq!(said("السلام عليكم يا جماعة hello", " my name is Omar").as_deref(), Some(" my name is Omar"));
+        assert_eq!(said("Hello, my name", " is Omar from Cairo").as_deref(), Some(" is Omar from Cairo"));
     }
 
     #[test]

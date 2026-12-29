@@ -20,6 +20,7 @@ use kammil_core::{
     direction::{self, Direction, Sense},
     first_word, introduction,
     journal::Journal,
+    mostly_arabic,
 };
 use kammil_engine::Selection;
 use keyboard::Keyboard;
@@ -242,7 +243,7 @@ impl State {
         let title = self.window.title.trim();
         let wanted = config.context.window && (!config.ai.service.is_cloud() || config.context.cloud_window);
         let title = (wanted && !title.is_empty() && !names_text(title, &field.before)).then_some(title);
-        notes.push(introduction(title));
+        notes.push(introduction(title, &field.before));
         notes.retain(|note| !note.trim().is_empty());
         Prompt { before: field.before, after: field.after, notes }
     }
@@ -398,7 +399,8 @@ impl Examples {
 
     fn get(&mut self, scribe: &Scribe, app_id: &str, before: &str) -> &[String] {
         let grown = before.strip_prefix(self.before.as_str()).map(str::len);
-        if self.app_id != app_id || self.before.is_empty() || grown.is_none_or(|n| n > Self::FRESH) {
+        let switched = mostly_arabic(&self.before) != mostly_arabic(before);
+        if self.app_id != app_id || self.before.is_empty() || switched || grown.is_none_or(|n| n > Self::FRESH) {
             self.texts = scribe.similar(app_id, before);
             self.app_id = app_id.to_owned();
             self.before = before.to_owned();
