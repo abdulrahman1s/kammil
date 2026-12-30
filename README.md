@@ -32,6 +32,9 @@ AI runs on your own computer by default. The name is Arabic for "continue".
 It can also learn your style from what you write (off by default), follow your
 own instructions for all apps or a single one, or only finish the current word.
 
+Switch on **Text around the field** to let it read what the window shows, such
+as the message you are answering. Its hints then fit the conversation.
+
 ## Keys
 
 | Key | While something is showing |
@@ -63,8 +66,12 @@ be changed in the settings.
 
 - With a local model, nothing you type leaves your computer. There is no telemetry.
 - Cloud services are optional. They get the text near the caret and your
-  instructions; the window title and earlier writing only if you allow each.
+  instructions; the window title, the text around the field and earlier writing only if you
+  allow each.
 - Password fields and password managers are never read.
+- The text around the field is off by default. When on, it is read when
+  you go to a field or begin something new there. It is never saved, and other
+  fields and hidden parts are left out.
 - Typing history is off by default. When on, it is encrypted, with the key in
   your system keyring.
 - Statistics are numbers per day, never text.
@@ -86,6 +93,9 @@ on, it shows nothing instead of a wrong guess.
 | Firefox | yes; the hint can sit a letter too far left |
 | Zed, Ghostty | no: they do not share their text |
 | Apps running through XWayland | no |
+
+Chromium and Brave share the text around the field only when they are started
+with `--force-renderer-accessibility=complete`. GTK apps and Firefox need nothing.
 
 Only one input method can run at a time, so it does not run beside fcitx5 or IBus.
 

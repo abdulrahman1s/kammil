@@ -274,3 +274,104 @@ app = "chromium"
 title = "Claude"
 type = "I HATE EGYPT WHEN IT IS THIS HOT"
 useful = 5
+
+# Answers to something that the window shows.
+
+[[case]]
+name = "seen: plans with a friend"
+language = "english"
+app = "chromium"
+title = "WhatsApp"
+screen = """
+Khaled
+Are you coming to the barbecue in Alexandria on Saturday?
+We need somebody who brings the blue cooler and some charcoal
+"""
+type = "Yes, I'll be there on Saturday. I can bring the cooler but not the charcoal"
+
+[[case]]
+name = "seen: a customer's e-mail"
+language = "english"
+app = "chromium"
+title = "Inbox - Mail"
+screen = """
+Order 4417 arrived damaged
+Mona Adel <mona@example.org>
+Hello, my order arrived this morning, but the glass table has a crack in one corner. I would like a replacement or a refund. The box was already open when the courier handed it over.
+Best regards, Mona
+"""
+type = "Hello Mona, I'm sorry that the glass table arrived with a crack. We can send you a replacement or give you a refund, whichever you prefer."
+
+[[case]]
+name = "seen: a code review"
+language = "english"
+app = "firefox"
+title = "Fix login timeout by omar · Pull Request #212"
+screen = """
+Fix login timeout
+omar wants to merge 2 commits into main
+The session expired after five minutes because the refresh token was never stored. Now it is saved in the keyring.
+Should we also add a test for the expired token?
+"""
+type = "Looks good. Please add a test for the expired token, and check that the refresh token is removed from the keyring on logout."
+
+[[case]]
+name = "seen: a question about work"
+language = "english"
+app = "slack"
+title = "design - Slack"
+screen = """
+Youssef 10:12
+the new onboarding screens are in Figma, can someone review the third one before the demo on Thursday?
+Laila 10:15
+I'm out until Wednesday
+"""
+type = "I can review the third screen today, so it's ready before the demo on Thursday"
+
+[[case]]
+name = "seen: Egyptian chat"
+language = "arabic"
+app = "chromium"
+title = "WhatsApp"
+screen = """
+خالد
+هتيجي معانا اسكندرية يوم الجمعة ولا عندك شغل؟
+احنا هنتحرك الساعة سبعة الصبح من قدام البيت
+"""
+type = "ان شاء الله جاي معاكم يوم الجمعة، هكون قدام البيت الساعة سبعة"
+
+[[case]]
+name = "seen: formal Arabic e-mail"
+language = "arabic"
+app = "chromium"
+title = "البريد الوارد"
+screen = """
+موعد تسليم التقرير السنوي
+السلام عليكم، نرجو إرسال التقرير السنوي قبل نهاية الأسبوع مع ملخص للميزانية.
+مع التحية، قسم المحاسبة
+"""
+type = "وعليكم السلام، سأرسل التقرير السنوي مع ملخص الميزانية قبل نهاية الأسبوع"
+
+[[case]]
+name = "seen: developers mixing languages"
+language = "mixed"
+app = "slack"
+title = "backend - Slack"
+screen = """
+عمر
+ال deployment وقع امبارح بالليل بسبب ال database migration، حد يقدر يبص على ال logs؟
+"""
+type = "انا هبص على ال logs دلوقتي واشوف ال migration وقع ليه"
+
+[[case]]
+name = "seen: another subject"
+language = "english"
+app = "chromium"
+title = "News"
+screen = """
+Heavy rain expected in the north
+Read more
+Football: the final is on Sunday
+Subscribe to our newsletter
+"""
+type = "Can you send me the invoice for the kitchen by tomorrow?"

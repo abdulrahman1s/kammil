@@ -10,6 +10,7 @@ kammil-engine = { path = "../engine" }
 kammil-vault = { path = "../vault" }
 ksni = "0.4"
 tokio = { version = "1", features = ["rt", "sync", "time", "macros", "net"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -21,6 +22,7 @@ rustix = { version = "1", features = ["fs", "event", "time"] }
 cairo-rs = "0.22"
 pango = "0.22"
 pangocairo = "0.22"
+serde = "1"
 serde_json = "1"
 jiff = "1.1"
 spellbook = "0.4"

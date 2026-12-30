@@ -24,6 +24,11 @@ pub enum News {
     },
     /// Another window has the focus, or its title changed.
     Window(Window),
+    /// What the window shows around the text field.
+    Screen {
+        id: u64,
+        text: String,
+    },
     /// The settings file changed.
     Reload,
     ReloadKeys,

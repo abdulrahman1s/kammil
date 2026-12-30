@@ -111,6 +111,7 @@ fn hints_are_short_single_lines_from_the_answer() {
             examples: vec![random.text(3)],
             instructions: vec![random.text(3)],
             title: Some(random.text(3)),
+            screen: Some(random.text(6)),
         };
         let (text, typed) = document(&prompt);
         assert!(format!("{text}{typed}").ends_with(&prompt.before), "{prompt:?}");

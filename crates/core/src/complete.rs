@@ -9,6 +9,8 @@ pub struct Prompt {
     pub after: String,
     /// The window that the text is in.
     pub title: Option<String>,
+    /// What the window shows above the text field.
+    pub screen: Option<String>,
     /// Similar earlier writing.
     pub examples: Vec<String>,
     /// What the user wants the model to know and do.
@@ -22,14 +24,23 @@ const ARABIC: &str = "النص التالي رسالة يكتبها شخص.";
 /// What comes right before the text. A title looks like one in a document, not
 /// like a sentence about the text: models like to repeat those.
 fn heading(prompt: &Prompt) -> String {
-    match &prompt.title {
-        Some(title) if mostly_arabic(&prompt.before) == Some(true) && mostly_arabic(title) != Some(true) => {
-            ARABIC.to_owned()
-        }
-        None if mostly_arabic(&prompt.before) == Some(true) => ARABIC.to_owned(),
-        Some(title) => format!("{title}\n\n* * *"),
-        None => String::new(),
+    let arabic = mostly_arabic(&prompt.before) == Some(true);
+    let title = prompt.title.as_deref().filter(|title| !arabic || mostly_arabic(title) == Some(true));
+    let mut parts: Vec<&str> = title.into_iter().chain(prompt.screen.as_deref()).collect();
+    if arabic && (title.is_none() || prompt.screen.is_some()) {
+        parts.push(ARABIC);
+    } else if !parts.is_empty() {
+        parts.push("* * *");
     }
+    parts.join("\n\n")
+}
+
+/// Copies a sentence that the user can see, instead of answering it.
+fn copies_screen(prompt: &Prompt, said: &[String]) -> bool {
+    const RUN: usize = 5;
+    let Some(screen) = prompt.screen.as_deref().filter(|_| said.len() >= RUN) else { return false };
+    let seen = bare(screen);
+    said.windows(RUN).any(|run| seen.windows(RUN).any(|w| w == run))
 }
 
 /// Says again what comes before the text.
@@ -172,6 +183,7 @@ pub fn hint(prompt: &Prompt, raw: &str, typed: &str, cut_off: bool) -> Option<St
         || echoes(&words, &prompt.before)
         || repeats_heading(prompt, &text)
         || says_direction(prompt, &text)
+        || copies_screen(prompt, &words)
     {
         return None;
     }

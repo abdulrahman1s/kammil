@@ -92,6 +92,9 @@ pub(crate) fn question(prompt: &Prompt) -> String {
     if let Some(title) = &prompt.title {
         text.push_str(&format!("<window_title>{title}</window_title>\n"));
     }
+    if let Some(screen) = &prompt.screen {
+        text.push_str(&format!("<window_shows>{screen}</window_shows>\n"));
+    }
     if !prompt.after.trim().is_empty() {
         text.push_str(&format!("<text_after_caret>{}</text_after_caret>\n", prompt.after));
     }

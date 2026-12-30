@@ -4,6 +4,7 @@ mod mailbox;
 mod mouse;
 mod niri;
 mod popup;
+mod screen;
 mod scribe;
 mod speller;
 mod status;
@@ -21,13 +22,14 @@ use kammil_core::{
     direction::{self, Direction, Sense},
     first_word,
     journal::Journal,
-    mostly_arabic, prompt, uses_history,
+    mostly_arabic, prompt, uses_history, uses_screen,
 };
 use kammil_engine::Selection;
 use keyboard::Keyboard;
 use mailbox::{News, Window, mailbox};
 use popup::{Caret, Content, Popup};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use screen::{Look, Screen};
 use scribe::Scribe;
 use speller::Speller;
 use status::Shared;
@@ -68,6 +70,8 @@ const SECURE_HINTS: u32 = 0x40 | 0x80;
 #[derive(Default, Clone)]
 struct Pending {
     active: bool,
+    /// The focus has just come to this field.
+    entered: bool,
     text: Option<(String, usize, usize)>,
     hint: u32,
     purpose: u32,
@@ -99,6 +103,7 @@ pub struct State {
     journal: Journal,
     scribe: Scribe,
     examples: Examples,
+    surroundings: Surroundings,
     stopped: bool,
 }
 
@@ -153,6 +158,9 @@ impl State {
             }
             _ => self.sense.reset(),
         }
+        let entered = std::mem::take(&mut self.pending.entered);
+        let open = field.as_ref().filter(|field| !field.secure);
+        self.surroundings.on_field(open.map(|field| field.before.as_str()), entered, &self.window);
         let kept = field.as_ref().filter(|_| self.config.collects(&self.window.app_id));
         if let Some(text) = self.journal.on_field(kept) {
             self.scribe.add(self.writing_in.clone(), text);
@@ -195,6 +203,10 @@ impl State {
                 let actions = self.controller.on_aid(id, aid);
                 return self.perform(actions, qh);
             }
+            News::Screen { id, text } => {
+                self.surroundings.on_look(id, text);
+                return Ok(());
+            }
             News::Window(window) => {
                 self.status.set(|s| s.app_id.clone_from(&window.app_id));
                 self.popup.window = window.width;
@@ -207,6 +219,7 @@ impl State {
                         self.thinker.switch(config.ai.clone());
                     }
                     self.config = config;
+                    self.surroundings.switch(&self.config);
                     self.open_history();
                     info!("settings read again");
                 }
@@ -234,7 +247,7 @@ impl State {
         let Window { app_id, title, .. } = &self.window;
         let examples =
             if uses_history(&self.config) { self.examples.get(&self.scribe, app_id, &field.before) } else { &[] };
-        prompt(&self.config, Place { app_id, title }, examples, field)
+        prompt(&self.config, Place { app_id, title, screen: &self.surroundings.text }, examples, field)
     }
 
     fn perform(&mut self, actions: Vec<Action>, qh: &QueueHandle<Self>) -> Result<()> {
@@ -365,6 +378,63 @@ fn line_end(after: &str) -> bool {
     after.lines().next().unwrap_or_default().trim().is_empty()
 }
 
+/// The text around the field, which is read when the focus comes to it and when
+/// something new is begun there: by then an answer may have come.
+struct Surroundings {
+    reader: Screen,
+    on: bool,
+    text: String,
+    /// Of the last look.
+    id: u64,
+    looked: Option<(i32, Instant)>,
+}
+
+impl Surroundings {
+    const FRESH: Duration = Duration::from_secs(2);
+
+    fn start(news: mailbox::Sender, config: &Config) -> Result<Self> {
+        let reader = Screen::start(news)?;
+        let mut new = Self { reader, on: false, text: String::new(), id: 0, looked: None };
+        new.switch(config);
+        Ok(new)
+    }
+
+    fn switch(&mut self, config: &Config) {
+        self.on = uses_screen(config);
+        self.reader.switch(self.on);
+        self.forget();
+    }
+
+    fn forget(&mut self) {
+        self.text.clear();
+        self.id += 1;
+        self.looked = None;
+    }
+
+    /// `before` is the text before the caret of a field that gets hints.
+    fn on_field(&mut self, before: Option<&str>, entered: bool, window: &Window) {
+        let (Some(before), Some(pid), true) = (before, window.pid, self.on) else {
+            return self.forget();
+        };
+        let begun = before.chars().nth(1).is_none();
+        let elsewhere = entered || self.looked.is_none_or(|(of, _)| of != pid);
+        if elsewhere {
+            self.forget();
+        } else if !begun || self.looked.is_some_and(|(_, at)| at.elapsed() < Self::FRESH) {
+            return;
+        }
+        self.id += 1;
+        self.looked = Some((pid, Instant::now()));
+        self.reader.look(Look { id: self.id, pid, title: window.title.clone() });
+    }
+
+    fn on_look(&mut self, id: u64, text: String) {
+        if id == self.id {
+            self.text = text;
+        }
+    }
+}
+
 /// Similar earlier writing. It stays the same while a text grows, as the model
 /// has to read everything after a change again.
 #[derive(Default)]
@@ -447,6 +517,7 @@ fn main() -> Result<()> {
         thinker: Thinker::start(config.ai.clone(), sender.clone(), status.clone())?,
         tally: Tally::start()?,
         speller: Speller::start(sender.clone())?,
+        surroundings: Surroundings::start(sender.clone(), &config)?,
         in_word: false,
         inside: false,
         config,
@@ -508,7 +579,7 @@ impl Dispatch<ZwpInputMethodV2, ()> for State {
     ) {
         use zwp_input_method_v2::Event;
         match event {
-            Event::Activate => state.pending = Pending { active: true, ..Default::default() },
+            Event::Activate => state.pending = Pending { active: true, entered: true, ..Default::default() },
             Event::Deactivate => state.pending.active = false,
             Event::SurroundingText { text, cursor, anchor } => {
                 state.pending.text = Some((text, cursor as usize, anchor as usize));

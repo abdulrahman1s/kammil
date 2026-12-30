@@ -90,7 +90,7 @@
       devShells.x86_64-linux.apps = pkgs.mkShell {
         inputsFrom = [ self.devShells.x86_64-linux.default ];
         packages = [ pkgs.firefox pkgs.chromium pkgs.gnome-text-editor ];
-        inherit (self.devShells.x86_64-linux.default) KAMMIL_MESA KAMMIL_DICTIONARIES;
+        inherit (self.devShells.x86_64-linux.default) KAMMIL_MESA KAMMIL_DICTIONARIES KAMMIL_ATSPI;
       };
 
       devShells.x86_64-linux.ai = pkgs.mkShellNoCC { packages = [ pkgs.llama-cpp ]; };
@@ -108,6 +108,8 @@
         # For the desktop tests with SOFTWARE=1.
         KAMMIL_MESA = "${pkgs.mesa}";
         KAMMIL_DICTIONARIES = "${pkgs.hunspellDicts.en_US}/share/hunspell";
+        # For tests/screen.sh.
+        KAMMIL_ATSPI = "${pkgs.at-spi2-core}/libexec";
         buildInputs = libs ++ [ pkgs.adwaita-icon-theme pkgs.dbus pkgs.gnome-keyring ];
       };
     };

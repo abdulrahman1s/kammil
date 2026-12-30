@@ -1359,6 +1359,7 @@ version = "0.1.2"
 dependencies = [
  "anyhow",
  "cairo-rs",
+ "futures-util",
  "jiff",
  "kammil-core",
  "kammil-engine",
@@ -1367,6 +1368,7 @@ dependencies = [
  "pango",
  "pangocairo",
  "rustix",
+ "serde",
  "serde_json",
  "spellbook",
  "tokio",

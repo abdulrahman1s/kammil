@@ -32,6 +32,8 @@ in
       "services.kammil: only one input method can run at a time, so Kammil will not work beside i18n.inputMethod.";
     environment.systemPackages = [ cfg.package ];
     systemd.packages = [ cfg.package ];
+    # For the text around the field. Without this NixOS tells apps not to share it.
+    services.gnome.at-spi2-core.enable = lib.mkDefault true;
     systemd.user.services.kammil = {
       wantedBy = [ "graphical-session.target" ];
       path = lib.optional (cfg.llama != null) cfg.llama;

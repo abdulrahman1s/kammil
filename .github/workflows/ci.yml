@@ -78,6 +78,9 @@ jobs:
       - name: A day of writing, with an AI that is slow, fails or crashes
         if: ${{ !cancelled() }}
         run: tests/usecases.sh local && tests/usecases.sh cloud
+      - name: The text around the field
+        if: ${{ !cancelled() }}
+        run: tests/screen.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
@@ -107,10 +110,10 @@ jobs:
         run: nix develop .#apps -c tests/realapps.sh editor
       - name: Chromium
         if: ${{ !cancelled() }}
-        run: nix develop .#apps -c tests/realapps.sh chromium
+        run: nix develop .#apps -c tests/realapps.sh chromium && nix develop .#apps -c tests/screen.sh chromium
       - name: Firefox
         if: ${{ !cancelled() }}
-        run: nix develop .#apps -c tests/realapps.sh firefox
+        run: nix develop .#apps -c tests/realapps.sh firefox && nix develop .#apps -c tests/screen.sh firefox
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:

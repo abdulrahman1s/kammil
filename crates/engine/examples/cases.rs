@@ -1,6 +1,7 @@
 //! Types the texts in tests/cases.toml letter by letter, with a real model, and
-//! looks at every hint that a user would see.
-//!   cases LLAMA_SERVER MODEL.gguf [--show] [--part=1/3] [NAME]
+//! looks at every hint that a user would see. `--blind` leaves out what the
+//! window shows, to see what that is worth.
+//!   cases LLAMA_SERVER MODEL.gguf [--show] [--blind] [--part=1/3] [NAME]
 //!
 //! Fails if a hint breaks a rule, or if hints save too little typing.
 
@@ -48,6 +49,9 @@ struct Case {
     never: Vec<String>,
     #[serde(default)]
     instructions: String,
+    /// What the window shows above the field.
+    #[serde(default)]
+    screen: String,
     #[serde(default)]
     history: Vec<String>,
     /// Percent of the letters that Tab has to save here.
@@ -92,7 +96,13 @@ fn faults(case: &Case, before: &str, hint: &str, told: &str) -> Vec<String> {
 
     // Our words to the model. The user may well write the same as in them.
     let written = words(&format!("{before} {} {}", case.r#type, case.after));
-    let told = words(&case.history.iter().fold(told.to_owned(), |told, record| told.replace(record, "")));
+    let told = words(
+        &case
+            .history
+            .iter()
+            .fold(told.to_owned(), |told, record| told.replace(record, ""))
+            .replace(case.screen.trim(), ""),
+    );
     let new = |run: &[String]| !written.windows(4).any(|other| run == other);
     check(
         !said.windows(4).any(|run| new(run) && told.windows(4).any(|other| run == other)),
@@ -115,8 +125,9 @@ fn faults(case: &Case, before: &str, hint: &str, told: &str) -> Vec<String> {
 async fn main() -> Result<()> {
     let (flags, args): (Vec<_>, Vec<_>) = std::env::args().skip(1).partition(|arg| arg.starts_with("--"));
     let show = flags.iter().any(|flag| flag == "--show");
+    let blind = flags.iter().any(|flag| flag == "--blind");
     let [program, model, only @ ..] = &args[..] else {
-        anyhow::bail!("cases LLAMA_SERVER MODEL.gguf [--show] [--part=1/3] [NAME]")
+        anyhow::bail!("cases LLAMA_SERVER MODEL.gguf [--show] [--blind] [--part=1/3] [NAME]")
     };
     // Several computers can share the work.
     let part = flags.iter().find_map(|flag| flag.strip_prefix("--part=")).unwrap_or("1/1");
@@ -137,9 +148,10 @@ async fn main() -> Result<()> {
     for case in ours.filter(|case| only.is_empty() || only.contains(&case.name)) {
         let mut config = Config { instructions: case.instructions.clone(), ..Default::default() };
         config.context.history = true;
+        config.context.screen = true;
         let records: Vec<Record> =
             case.history.iter().map(|text| Record { time: 0, app: case.app.clone(), text: text.clone() }).collect();
-        let place = Place { app_id: &case.app, title: &case.title };
+        let place = Place { app_id: &case.app, title: &case.title, screen: if blind { "" } else { &case.screen } };
 
         let mut controller = Controller::default();
         let start = Field { before: case.before.clone(), after: case.after.clone(), ..Default::default() };

@@ -57,6 +57,12 @@ pub fn page(store: &Store) -> gtk::Widget {
         config.context.window,
         set(|c, on| c.context.window = on),
     ));
+    context.add(&ui::switch(
+        "Text around the field",
+        "Such as the message you are answering. Never passwords or other fields. Chromium and Brave share it only when started with --force-renderer-accessibility=complete",
+        config.context.screen,
+        set(|c, on| c.context.screen = on),
+    ));
 
     let cloud = ui::group(
         "Cloud services",
@@ -67,6 +73,12 @@ pub fn page(store: &Store) -> gtk::Widget {
         "",
         config.context.cloud_window,
         set(|c, on| c.context.cloud_window = on),
+    ));
+    cloud.add(&ui::switch(
+        "Send the text around the field",
+        "Up to 1200 characters, if it is switched on above",
+        config.context.cloud_screen,
+        set(|c, on| c.context.cloud_screen = on),
     ));
     cloud.add(&ui::switch(
         "Send similar earlier writing",

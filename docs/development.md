@@ -30,7 +30,9 @@ tests/settings.sh          # settings window, statistics, history
 tests/models.sh            # models page, pausing and resuming a download
 tests/usecases.sh local    # two windows, undo, Esc, an AI that crashes
 tests/usecases.sh cloud    # a service that is slow or fails, and what it is sent
+tests/screen.sh            # the text around the field, and what stays private
 nix develop .#apps -c tests/realapps.sh firefox   # or chromium, editor
+nix develop .#apps -c tests/screen.sh firefox     # or chromium
 ```
 
 The desktop tests type real keys into a private niri inside a headless Sway and
@@ -78,6 +80,20 @@ after " the" and "re" a model no longer knows the word "there".
 
 Chat models are sure of nearly everything, so this helps them little (Gemma 4
 E4B, chat: 52 % to 57 % right). Cloud services are not asked for likelihoods.
+
+### Text around the field
+
+`daemon/screen.rs` asks programs for it over AT-SPI, as a screen reader does. It
+looks when a field gets the focus, and again when something new is begun there.
+In the eight "seen:" cases (656 letters, Gemma 4 E4B) somebody answers a message:
+
+| | Hints | Right | Typing saved |
+|---|---|---|---|
+| without the message (`--blind`) | 446 | 67 % | 31 % |
+| with it | 555 | 74 % | 47 % |
+
+Programs share their text only while `IsEnabled` of `org.a11y.Status` is set. The
+daemon sets it, and takes it back when the switch is turned off.
 
 ## Models
 
