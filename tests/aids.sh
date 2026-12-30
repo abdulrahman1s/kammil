@@ -27,6 +27,9 @@ vkey '<Tab>'; expect "Tab inserts an emoji" "I will receive it 🎉"
 vkey ' :smil'; sleep 0.2; vkey '<Down>'; sleep 0.1; vkey '<Down>'; shot emoji-second; vkey '<Tab>'
 sleep 0.4; got=$(cat "$work/text"); rest=${got#I will receive it 🎉 }
 [ "$rest" != "$got" ] && [ -n "$rest" ] && [[ $rest != *:* ]] && echo "ok   arrow keys choose ($rest)" || { echo "FAIL arrow keys: '$got'"; failed=1; }
+# Typos close together, and one that is found later.
+vkey '<Ctrl+a>' 'I will recive the lettr '; sleep 0.3; vkey '<Tab>'; expect "a second mistake is corrected too" "I will recive the letter "
+vkey '<Ctrl+a>' 'I recieve it'; sleep 0.2; vkey '<Backspace><Backspace>'; sleep 0.3; vkey '<Tab>'; expect "going back to a mistake" "I receive "
 # With the mouse: the row below the first one, wherever the list is.
 vkey '<Ctrl+a>' 'so :joy'; sleep 0.4
 read -r x y h < <(sed -n 's/.*Caret { x: \([0-9]*\), y: \([0-9]*\), width: [0-9]*, height: \([0-9]*\).*/\1 \2 \3/p' "$work/daemon.log" | tail -1)

@@ -23,7 +23,10 @@ const ARABIC: &str = "النص التالي رسالة يكتبها شخص.";
 /// like a sentence about the text: models like to repeat those.
 fn heading(prompt: &Prompt) -> String {
     match &prompt.title {
-        _ if mostly_arabic(&prompt.before) == Some(true) => ARABIC.to_owned(),
+        Some(title) if mostly_arabic(&prompt.before) == Some(true) && mostly_arabic(title) != Some(true) => {
+            ARABIC.to_owned()
+        }
+        None if mostly_arabic(&prompt.before) == Some(true) => ARABIC.to_owned(),
         Some(title) => format!("{title}\n\n* * *"),
         None => String::new(),
     }
@@ -175,15 +178,16 @@ pub fn hint(prompt: &Prompt, raw: &str, typed: &str, cut_off: bool) -> Option<St
     Some(text.trim_end().to_owned())
 }
 
-// How likely a hint has to be. Measured with `cases`: without these, 54 % of
-// the hints of a small model begin with the right word and Tab saves 38 % of the
-// typing; with them it is 77 % and 32 %.
+// How likely a hint has to be; docs/development.md has the measurements.
 /// The end of the word being typed.
 const REST_OF_WORD: f32 = 0.4;
 /// A word of which nothing is typed yet.
-const NEXT_WORD: f32 = 0.3;
+const NEXT_WORD: f32 = 0.2;
 /// All of the hint, with each word after the first.
 const MORE_WORDS: f32 = 0.1;
+
+/// A mark right after a word. A wrong one spoils the word: Tab takes both.
+const MARK: f32 = 0.5;
 
 /// A part of an answer, and how likely the model found it there.
 #[derive(Debug, Clone, Copy)]
@@ -202,20 +206,27 @@ pub fn sure_part(raw: &str, typed: &str, pieces: &[Piece]) -> usize {
     let (mut all, mut sure) = (1.0, 0);
     for (i, c) in new.char_indices() {
         let end = typed.len() + i + c.len_utf8();
-        let ends_word = !c.is_whitespace() && raw[end..].chars().next().is_none_or(char::is_whitespace);
-        if !ends_word {
+        // A mark at the end is a guess of its own: "tomorrow" can be sure, and
+        // its question mark not.
+        let rest = raw[end..].split(char::is_whitespace).next().unwrap_or_default();
+        let ends = rest.is_empty() || c.is_alphanumeric() && !rest.contains(char::is_alphanumeric);
+        if c.is_whitespace() || !ends {
             continue;
         }
         // A piece can reach into the next word, which makes this one no less sure.
+        let mut this = 1.0;
         while let Some(piece) = pieces.next_if(|piece| piece.end <= end) {
-            all *= piece.probability;
+            this *= piece.probability;
         }
-        let bar = match (sure, new_word) {
-            (0, false) => REST_OF_WORD,
-            (0, true) => NEXT_WORD,
-            _ => MORE_WORDS,
+        all *= this;
+        let mark = sure > 0 && !raw[sure..end].contains(char::is_alphanumeric);
+        let enough = match (sure, new_word) {
+            _ if mark => this >= MARK,
+            (0, false) => all >= REST_OF_WORD,
+            (0, true) => all >= NEXT_WORD,
+            _ => all >= MORE_WORDS,
         };
-        if all < bar {
+        if !enough {
             break;
         }
         sure = end;
@@ -494,11 +505,11 @@ mod tests {
         assert_eq!(sure(" rec", &[(" receive", 0.35)]), "");
         assert_eq!(sure(" rec", &[(" receive", 0.45)]), " receive");
         assert_eq!(sure(" ", &[(" receive", 0.35)]), " receive");
-        assert_eq!(sure(" ", &[(" receive", 0.2)]), "");
+        assert_eq!(sure(" ", &[(" receive", 0.15)]), "");
         // The word is complete, so what follows it is new.
         assert_eq!(sure(" the", &[(" the", 0.7), (" end", 0.5)]), " the end");
         // A word is as sure as all of its pieces together.
-        assert_eq!(sure(" ", &[(" rec", 0.6), ("ei", 0.6), ("ve", 0.6)]), "");
+        assert_eq!(sure(" ", &[(" rec", 0.5), ("ei", 0.6), ("ve", 0.6)]), "");
         assert_eq!(sure("", &[]), "");
     }
 
@@ -508,6 +519,10 @@ mod tests {
         assert_eq!(sure(" ", &answer), " for your");
         // Every word is likely enough by itself, but not all of them.
         assert_eq!(sure(" ", &[(" a", 0.5), (" b", 0.5), (" c", 0.5), (" d", 0.5)]), " a b c");
+        // The word is sure, its mark is not.
+        assert_eq!(sure(" tomor", &[(" tomorrow", 0.9), ("?", 0.4), (" I", 0.9)]), " tomorrow");
+        assert_eq!(sure(" tomor", &[(" tomorrow", 0.9), ("?", 0.6)]), " tomorrow?");
+        assert_eq!(sure(" ", &[(" I", 0.9), ("'m", 0.1)]), "");
         // A letter can take more than one piece.
         assert_eq!(sure(" ", &[(" شكرا", 0.9), ("", 0.9), (" 🎉", 0.9)]), " شكرا 🎉");
     }

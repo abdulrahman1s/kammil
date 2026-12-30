@@ -28,7 +28,7 @@ const MIN_OVERLAP: usize = 12;
 /// newer one only continues the older one.
 ///
 /// Apps may report a window of the text rather than all of it (Chromium sends
-/// about 100 characters), so the start of the text can slide away as the user
+/// about 4000 bytes), so the start of the text can slide away as the user
 /// types. Only the end is compared.
 pub fn appended<'a>(old: &str, new: &'a str) -> Option<&'a str> {
     if let Some(rest) = new.strip_prefix(old) {

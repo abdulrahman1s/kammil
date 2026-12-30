@@ -266,3 +266,11 @@ history = [
 ]
 type = "Hello, please send the invoice to the office before Friday.\n\nKind regards, Khaled Hassan"
 useful = 45
+
+[[case]]
+name = "capitals"
+language = "english"
+app = "chromium"
+title = "Claude"
+type = "I HATE EGYPT WHEN IT IS THIS HOT"
+useful = 5

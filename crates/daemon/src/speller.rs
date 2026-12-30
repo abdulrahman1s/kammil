@@ -84,7 +84,7 @@ fn correct(dictionaries: &[Dictionary], before: &str) -> Option<Aid> {
     if dictionaries.is_empty() || known(word) {
         return None;
     }
-    // Several unknown words in a row: a language without a dictionary.
+    // Mostly unknown words: a language without a dictionary.
     let earlier: Vec<&str> = before[..before.len() - word.len() - tail.len()]
         .split(|c: char| !c.is_alphabetic() && c != '\'')
         .filter(|w| w.chars().count() >= 3)
@@ -92,7 +92,7 @@ fn correct(dictionaries: &[Dictionary], before: &str) -> Option<Aid> {
         .take(8)
         .collect();
     let unknown = earlier.iter().filter(|w| !known(w)).count();
-    if unknown >= 2 && unknown * 3 > earlier.len() {
+    if unknown >= 2 && unknown * 2 > earlier.len() {
         return None;
     }
     let started = Instant::now();
@@ -123,6 +123,11 @@ mod tests {
         assert_eq!(fix("I will recieve "), Some(("recieve ".into(), "receive ".into())));
         assert_eq!(fix("Your lettr, "), Some(("lettr, ".into(), "letter, ".into())));
         assert_eq!(fix("I will receive "), None);
+        assert_eq!(
+            fix("I will recive your lettr tomorow, "),
+            Some(("tomorow, ".into(), "tomorrow, ".into())),
+            "typo after typo"
+        );
         assert_eq!(fix("Ich habe deinen lettr "), None, "another language");
         assert_eq!(correct(&[], "recieve "), None);
     }

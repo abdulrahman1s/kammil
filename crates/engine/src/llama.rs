@@ -19,8 +19,7 @@ use crate::{MAX_LIST, MAX_TOKENS, sse};
 /// How Qwen, StarCoder and others mark the text before, after and between.
 const FILL_IN: [&str; 3] = ["<|fim_prefix|>", "<|fim_suffix|>", "<|fim_middle|>"];
 
-/// How many other tokens to compare one with, to tell how likely it is among
-/// those that agree with what is typed.
+/// How many tokens to look through for those that agree with what is typed.
 const OTHERS: usize = 1000;
 
 #[derive(Debug, Clone)]
@@ -74,17 +73,32 @@ struct Answer {
     pieces: Vec<Piece>,
 }
 
-/// How likely a token is among those that agree with `rest`, the typed text
-/// that is still to come.
-fn probability(token: &Token, rest: &[u8]) -> f32 {
-    if rest.is_empty() {
-        return token.logprob.exp();
+impl Answer {
+    fn add(&mut self, chunk: Chunk) {
+        self.text.push_str(&chunk.content);
+        let end = self.text.len();
+        self.pieces.extend(chunk.completion_probabilities.iter().map(|t| Piece { end, probability: t.logprob.exp() }));
     }
-    let agrees = |t: &&Token| !t.bytes.is_empty() && (t.bytes.starts_with(rest) || rest.starts_with(&t.bytes));
-    let others: f32 =
-        token.top_logprobs.iter().filter(agrees).filter(|t| t.bytes != token.bytes).map(|t| t.logprob.exp()).sum();
-    let this = token.logprob.exp();
-    if this > 0.0 { this / (this + others) } else { 0.0 }
+}
+
+/// The token to go on with where `typed` is still to come, and how likely it is.
+///
+/// Models read a word in pieces of their own, such as " Egypt". Only one that
+/// has all of the typed letters will do: " the" is likelier than " there", but
+/// after " the" and "re" a model no longer knows the word.
+fn begin<'a>(tokens: &'a [Token], typed: &str) -> Option<(&'a str, f32)> {
+    let texts = || tokens.iter().filter_map(|t| Some((std::str::from_utf8(&t.bytes).ok()?, t.logprob.exp())));
+    let all: f32 = texts().filter(|(text, _)| text.starts_with(typed)).map(|(_, p)| p).sum();
+    let whole = texts()
+        // A space alone comes before numbers, which nobody can guess.
+        .filter(|(text, p)| text.starts_with(typed) && !text.trim().is_empty() && !text.contains('\n') && *p > 0.0)
+        .max_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((text, probability)) = whole {
+        return Some((text, probability / all));
+    }
+    // A rare word: as much of it as possible.
+    let part = texts().filter(|(text, _)| !text.trim().is_empty() && typed.starts_with(text));
+    part.max_by_key(|(text, _)| text.len()).map(|(text, _)| (text, 1.0))
 }
 
 impl Llama {
@@ -117,27 +131,33 @@ impl Llama {
             text = format!("{before}{text}{after}{line}{middle}");
         }
         let mut answer = Answer::default();
-        if !typed.is_empty() {
-            // Hold the model to the typed word, and only that long: checking a
-            // grammar for every word would triple the time.
-            let grammar = format!(r"root ::= {} [^\n]*", quoted(typed));
-            let body = json!({ "prompt": text, "n_predict": typed.len() + 1, "grammar": grammar, "n_probs": OTHERS });
-            self.stream(&url, &key, body, &mut answer, typed, |answer| answer.text.len() >= typed.len()).await?;
-            // The model may give up, or stop inside a letter.
-            if !answer.text.starts_with(typed) {
-                return Ok(None);
-            }
-            text.push_str(&answer.text);
+        while answer.text.len() < typed.len() {
+            // Asked for one token at a time, so that its competitors are known.
+            let body = json!({ "prompt": text, "n_predict": 1, "n_probs": OTHERS });
+            let mut next = Vec::new();
+            self.stream(&url, &key, body, |chunk| {
+                next.extend(chunk.completion_probabilities);
+                false
+            })
+            .await?;
+            let rest = &typed[answer.text.len()..];
+            let others = next.first().map_or(&[][..], |token| &token.top_logprobs);
+            // Nothing fits: the text as it is has to do.
+            let (piece, probability) = begin(others, rest).unwrap_or((rest, 1.0));
+            text.push_str(piece);
+            answer.text.push_str(piece);
+            answer.pieces.push(Piece { end: answer.text.len(), probability });
         }
         let body = json!({ "prompt": text, "n_predict": MAX_TOKENS, "stop": ["\n"], "n_probs": 1 });
         let start = answer.text.len();
         let sure = |answer: &Answer| sure_part(&answer.text, typed, &answer.pieces);
         let cut_off = self
-            .stream(&url, &key, body, &mut answer, "", |answer| {
+            .stream(&url, &key, body, |chunk| {
+                answer.add(chunk);
                 let new = &answer.text[start..];
-                new.contains('\n')
+                !(new.contains('\n')
                     || first_sentence(new).len() < new.len()
-                    || sure(answer) < answer.text.trim_end().len()
+                    || sure(&answer) < answer.text.trim_end().len())
             })
             .await?;
         let sure = sure(&answer);
@@ -165,37 +185,33 @@ impl Llama {
         let prompt = format!("{examples}\n\n{a}: {sentence}\n{b}: {word}\n{c}:");
         let mut answer = Answer::default();
         let body = json!({ "prompt": prompt, "n_predict": MAX_LIST, "stop": ["\n"] });
-        self.stream(&url, &key, body, &mut answer, "", |_| false).await?;
+        self.stream(&url, &key, body, |chunk| {
+            answer.add(chunk);
+            true
+        })
+        .await?;
         Ok(answer.text)
     }
 
-    /// Appends to `answer` until the model stops or `enough` says so. The model
-    /// was held to begin with `typed`. Returns whether the length limit ended it.
+    /// Gives what the model writes to `more`, until it says no or the model
+    /// stops. Returns whether the length limit ended it.
     async fn stream(
         &self,
         url: &str,
         key: &str,
         mut body: serde_json::Value,
-        answer: &mut Answer,
-        typed: &str,
-        enough: impl Fn(&Answer) -> bool,
+        mut more: impl FnMut(Chunk) -> bool,
     ) -> Result<bool> {
         body["temperature"] = json!(0);
         body["stream"] = json!(true);
         body["cache_prompt"] = json!(true);
         let request = self.client.post(format!("{url}/completion")).bearer_auth(key).json(&body);
         let mut cut_off = false;
-        let mut read = 0;
         sse::read(request.send().await?, |data| {
             let chunk: Chunk = serde_json::from_str(data)?;
-            answer.text.push_str(&chunk.content);
-            for token in &chunk.completion_probabilities {
-                let probability = probability(token, typed.as_bytes().get(read..).unwrap_or_default());
-                read += token.bytes.len();
-                answer.pieces.push(Piece { end: answer.text.len(), probability });
-            }
             cut_off = chunk.stop_type == "limit";
-            Ok(!chunk.stop && !enough(answer))
+            let stop = chunk.stop;
+            Ok(more(chunk) && !stop)
         })
         .await?;
         Ok(cut_off)
@@ -277,39 +293,42 @@ impl Llama {
     }
 }
 
-/// A string in llama.cpp's grammar notation.
-fn quoted(text: &str) -> String {
-    let mut out = String::from('"');
-    for c in text.chars() {
-        match c {
-            '"' | '\\' => out.extend(['\\', c]),
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            _ => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_token_competes_with_what_fits_the_typed_text() {
-        let token = |text: &str, p: f32| Token { bytes: text.into(), logprob: p.ln(), top_logprobs: vec![] };
-        let mut chosen = token("unding", 0.02);
-        chosen.top_logprobs = vec![token("2", 0.5), token("unding", 0.02), token("und", 0.01), token("u", 0.01)];
-        assert!((probability(&chosen, b"und") - 0.5).abs() < 1e-3);
-        // Nothing typed is left, so everything competes.
-        assert!((probability(&chosen, b"") - 0.02).abs() < 1e-3);
-        assert_eq!(probability(&token("x", 0.0), b"x"), 0.0);
+    fn token(text: &str, p: f32) -> Token {
+        Token { bytes: text.into(), logprob: p.ln(), top_logprobs: vec![] }
     }
 
     #[test]
-    fn typed_text_cannot_leave_its_quotes() {
-        assert_eq!(super::quoted(r#" a"b\"#), r#"" a\"b\\""#);
+    fn a_word_begins_with_a_piece_that_has_all_that_is_typed() {
+        let tokens = [token(" the", 0.5), token(" there", 0.03), token(" then", 0.02), token(" thereby", 0.01)];
+        let (text, probability) = begin(&tokens, " ther").unwrap();
+        assert_eq!(text, " there");
+        assert!((probability - 0.75).abs() < 1e-3);
+        assert_eq!(begin(&tokens, " the").unwrap().0, " the");
+        assert_eq!(begin(&tokens, " cat"), None);
+    }
+
+    #[test]
+    fn rare_words_begin_with_the_longest_piece() {
+        let tokens = [token(" ", 0.4), token(" E", 0.1), token(" EG", 0.01), token("EGYPT", 0.01)];
+        assert_eq!(begin(&tokens, " EGYP"), Some((" EG", 1.0)));
+        assert_eq!(begin(&[token("YPT", 0.2), token("Y", 0.6)], "YP").unwrap().0, "YPT");
+    }
+
+    #[test]
+    fn a_number_makes_the_next_word_less_likely() {
+        let tokens = [token(" ", 0.6), token(" the", 0.2), token("the", 0.2)];
+        let (text, probability) = begin(&tokens, " ").unwrap();
+        assert_eq!(text, " the");
+        assert!((probability - 0.25).abs() < 1e-3);
+    }
+
+    #[test]
+    fn half_a_letter_is_no_piece() {
+        let half = Token { bytes: vec![0xd8], logprob: 0.0, top_logprobs: vec![] };
+        assert_eq!(begin(&[half], "ش"), None);
     }
 }

@@ -60,15 +60,21 @@ the smallest model.
 
 llama-server tells how likely each token was. `sure_part` in `core/complete.rs`
 cuts a hint where the model gets unsure, or drops it. The limits come from these
-use cases, with Qwen3.5 2B:
+use cases, 2148 letters:
 
-| End of a word / next word / whole hint | Hints | Right | Typing saved |
-|---|---|---|---|
-| no limits | 2027 | 54 % | 38 % |
-| 0.2 / 0.1 / 0.05 | 1521 | 68 % | 35 % |
-| 0.3 / 0.15 / 0.1 | 1355 | 73 % | 33 % |
-| **0.4 / 0.3 / 0.1** | 1230 | 77 % | 32 % |
-| 0.5 / 0.25 / 0.2 | 1082 | 79 % | 28 % |
+| Model | End of a word / next word / whole hint | Hints | Right | Typing saved |
+|---|---|---|---|---|
+| Gemma 4 E4B | 0.3 / 0.15 / 0.05 | 1779 | 63 % | 37 % |
+| | **0.4 / 0.2 / 0.1** | 1615 | 68 % | 37 % |
+| | 0.5 / 0.3 / 0.1 | 1522 | 69 % | 35 % |
+| | 0.6 / 0.4 / 0.2 | 1308 | 74 % | 31 % |
+| Qwen3.5 2B | **0.4 / 0.2 / 0.1** | 1512 | 70 % | 36 % |
+| | 0.4 / 0.3 / 0.1 | 1458 | 72 % | 35 % |
+
+A mark after a word is judged alone: "tomorrow" can be sure, and its question
+mark not. For a word that is half typed, `begin` in `engine/llama.rs` looks for a
+token that has all of its letters. Only the likeliest token would be wrong:
+after " the" and "re" a model no longer knows the word "there".
 
 Chat models are sure of nearly everything, so this helps them little (Gemma 4
 E4B, chat: 52 % to 57 % right). Cloud services are not asked for likelihoods.

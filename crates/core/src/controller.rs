@@ -74,8 +74,8 @@ pub enum Action {
         id: u64,
         field: Field,
     },
-    /// A word was finished while the hint still fits. An aid may come back
-    /// with this id.
+    /// The caret is after a word that may be wrong, and no new hint is needed.
+    /// An aid may come back with this id.
     Check {
         id: u64,
         before: String,
@@ -186,9 +186,16 @@ impl Controller {
         } else {
             self.writing
         };
+        // Whoever goes back to a mistake wants to correct it.
+        let mistake = !pasted && self.writing && new.selected.is_empty() && finished_word(&new.before).is_some();
+        let paused = self.paused_until.is_some_and(|until| now < until);
         self.field = Some(new);
         if help {
             self.request(now, &mut actions);
+        } else if mistake && !paused {
+            self.last_id += 1;
+            self.taken = false;
+            actions.push(Action::Check { id: self.last_id, before: self.before().to_owned() });
         }
         actions
     }
@@ -514,6 +521,21 @@ mod tests {
         // A link is long, and has no spaces.
         c.on_field(field("see "), now);
         assert!(!asks(&mut c, field("see https://example.org/page")));
+    }
+
+    #[test]
+    fn going_back_to_a_mistake_offers_its_correction() {
+        let now = Instant::now();
+        let mut c = Controller::default();
+        c.on_field(field("I recieve it "), now);
+        assert_eq!(c.on_field(field("I recieve "), now), [], "only reading");
+        c.on_field(field("I recieve i"), now);
+        c.on_field(field("I recieve it"), now);
+        let actions = c.on_field(field("I recieve "), now);
+        let Some(Action::Check { id, .. }) = actions.last() else { panic!("{actions:?}") };
+        let typo = Aid { kind: Kind::Typo, ..words("recieve ", &["receive "]) };
+        assert_eq!(c.on_aid(*id, typo.clone()), [Action::Offer(typo)]);
+        assert!(c.on_key(key(TAB), now).consumed);
     }
 
     #[test]
