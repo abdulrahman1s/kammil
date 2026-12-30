@@ -7,6 +7,7 @@ mod daemon;
 mod general;
 mod models;
 mod personalization;
+mod replacements;
 mod setup;
 mod shortcuts;
 mod statistics;
@@ -67,11 +68,12 @@ fn open(app: &adw::Application, first: &str) {
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
     );
 
-    let pages: [(&str, &str, &str, gtk::Widget); 8] = [
+    let pages: [(&str, &str, &str, gtk::Widget); 9] = [
         ("setup", "Setup", "emblem-system-symbolic", setup::page(&store)),
         ("models", "Models", "folder-download-symbolic", models::page(&store)),
         ("general", "General", "preferences-system-symbolic", general::page(&store)),
         ("personalization", "Personalization", "document-edit-symbolic", personalization::page(&store)),
+        ("replacements", "Text Replacement", "edit-find-replace-symbolic", replacements::page(&store)),
         ("shortcuts", "Shortcuts", "input-keyboard-symbolic", shortcuts::page(&store)),
         ("apps", "Apps", "view-grid-symbolic", apps::page(&store)),
         ("statistics", "Statistics", "power-profile-performance-symbolic", statistics::page(&store)),

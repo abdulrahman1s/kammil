@@ -135,5 +135,56 @@ pub fn page(store: &Store) -> gtk::Widget {
     });
     reset.connect_clicked(move |_| text.buffer().set_text(""));
 
-    ui::page(&[&typing, &custom])
+    ui::page(&[&typing, &custom, &dictionary(store)])
+}
+
+/// Words that are never corrected.
+fn dictionary(store: &Store) -> adw::PreferencesGroup {
+    let group = ui::group(
+        "Your dictionary",
+        "Names and other words that are right. You can also add one where it is taken for a mistake.",
+    );
+    let list = ui::list("No words yet");
+    let add = adw::EntryRow::builder().title("Add a word").show_apply_button(true).build();
+    let entry = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
+    entry.append(&add);
+    list.set_margin_top(12);
+    group.add(&entry);
+    group.add(&list);
+    add.connect_apply({
+        let (store, list) = (store.clone(), list.clone());
+        move |add| {
+            let words: Vec<String> = add.text().split_whitespace().map(str::to_owned).collect();
+            store.edit(|c| c.dictionary.extend(words));
+            add.set_text("");
+            fill(&list, &store);
+        }
+    });
+    list.connect_map({
+        let store = store.clone();
+        move |list| {
+            store.refresh();
+            fill(list, &store);
+        }
+    });
+    group
+}
+
+fn fill(list: &gtk::ListBox, store: &Store) {
+    list.remove_all();
+    for word in &store.get().dictionary {
+        let row = adw::ActionRow::builder().title(glib::markup_escape_text(word)).build();
+        row.add_suffix(&ui::delete_button(word, {
+            let (store, list, word) = (store.clone(), list.downgrade(), word.clone());
+            move || {
+                store.edit(|c| {
+                    c.dictionary.remove(&word);
+                });
+                if let Some(list) = list.upgrade() {
+                    fill(&list, &store);
+                }
+            }
+        }));
+        list.append(&row);
+    }
 }

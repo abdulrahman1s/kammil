@@ -265,7 +265,8 @@ fn offer(aid: &Aid, line_height: i32, scale: i32) -> Result<Image> {
         .iter()
         .enumerate()
         .map(|(i, choice)| match aid.kind {
-            Kind::Emoji => escape(&choice.label),
+            _ if choice.learn => format!("<span alpha=\"60%\">{}</span>", escape(&choice.label)),
+            Kind::Emoji | Kind::Phrase => escape(&choice.label),
             Kind::Typo => format!(
                 "<span alpha=\"60%\"><s>{}</s></span>  {}  <b>{}</b>",
                 escape(aid.old.trim_end()),

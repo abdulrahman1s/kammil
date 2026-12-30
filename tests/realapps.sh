@@ -17,6 +17,8 @@ expect() { # NAME WANTED: the page puts what a field contains into its title
 }
 vkey() { outer "$bin/vkey" --delay 60 "$@"; sleep 0.3; }
 
+mkdir -p "$home/.config/kammil"
+printf '[replacements]\nomw = "On my way!"\nsig = "Dear {cursor},\\nbye"\n' > "$home/.config/kammil/config.toml"
 KAMMIL_LOG=debug KAMMIL_FIXED=" and more words" inner "$bin/kammil-daemon" 2> "$work/daemon.log" &
 wait_for 5 grep -q ready "$work/daemon.log"
 page=file://$PWD/tests/page.html
@@ -50,10 +52,22 @@ vkey '<Backspace><Backspace>'; expect "Backspace" "${f}Hello and mo"
 inner grim "$shots/app-$app-erased.png"
 # Erasing brings no hint, the next letter does.
 vkey 'r'; vkey '`'; expect "everything" "${f}Hello and mor and more words"
-vkey '<Esc>' ' ok<Shift+Left><Shift+Left>'; expect "after Esc" "${f}Hello and mor and more words ok"
+vkey ' omw'; vkey '<Tab>'
+# In the editor, Ctrl+S to look at the text would end the chance to undo.
+[ "$app" = editor ] || expect "a shortcut" "${f}Hello and mor and more words On my way!"
+vkey '<Backspace>'; expect "is taken back" "${f}Hello and mor and more words omw"
+vkey '<Backspace>'; vkey 'w'; vkey '<Tab>'; expect "and offered again" "${f}Hello and mor and more words On my way!"
+vkey '<Esc>' ' ok<Shift+Left><Shift+Left>'; expect "after Esc" "${f}Hello and mor and more words On my way! ok"
+# Two lines, with the caret in the first. A title shows a new line as a space.
+[ "$app" = editor ] && nl=$'\n' || nl=' '
+sleep 5; vkey '<Ctrl+a>' 'sig'; vkey '<Tab>'; vkey 'Omar'; expect "a caret inside two lines" "${f}Dear Omar,${nl}bye"
+vkey '<Esc>' '<Ctrl+a>' 'x'; sleep 5
 if [ "$app" != editor ]; then
   # From field to field. The page keeps Tab for that, as no hint shows now.
   vkey '<Right><Tab>'; sleep 5; vkey 'Rich'; vkey '<Tab>'; expect "formatted text" "e:Rich and"
+  vkey ' omw'; vkey '<Tab>'; expect "a shortcut in it" "e:Rich and On my way!"
+  vkey '<Backspace>'; expect "taken back" "e:Rich and omw"
+  vkey '<Ctrl+a>' 'sig'; vkey '<Tab>'; vkey 'Omar'; expect "a caret inside two lines there" "e:Dear Omar, bye"
   hints() { grep -c 'hint shown' "$work/daemon.log"; }
   vkey '<Esc>'; vkey '<Tab>'; n=$(hints); vkey 'hunter2'; expect "a password" "p:hunter2"
   tail -n 30 "$work/daemon.log" | grep -q 'secure=true' && echo "ok   is recognised as one" || { echo "FAIL password not recognised"; failed=1; }

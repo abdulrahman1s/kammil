@@ -2,7 +2,10 @@ use std::{collections::BTreeSet, rc::Rc};
 
 use adw::prelude::*;
 use gtk::{gio, glib};
-use kammil_core::Config;
+use kammil_core::{
+    Config,
+    config::{App, Writing},
+};
 
 use crate::{store::Store, ui};
 
@@ -59,6 +62,16 @@ async fn open_apps() -> Vec<String> {
         .collect()
 }
 
+/// A kind of writing help, its setting for all apps, and the one for one app.
+type Help = (&'static str, fn(&Writing) -> bool, fn(&mut App) -> &mut Option<bool>);
+
+const HELP: [Help; 4] = [
+    ("Correct typing mistakes", |w| w.typos, |app| &mut app.typos),
+    ("Emoji", |w| w.emoji, |app| &mut app.emoji),
+    ("Text replacement", |w| w.replacements, |app| &mut app.replacements),
+    ("Find the right word", |w| w.synonyms, |app| &mut app.synonyms),
+];
+
 fn row(store: &Store, id: &str) -> adw::ExpanderRow {
     let file = format!("{id}.desktop");
     let info = gio::AppInfo::all().into_iter().find(|app| app.id().is_some_and(|id| id.eq_ignore_ascii_case(&file)));
@@ -89,7 +102,7 @@ fn row(store: &Store, id: &str) -> adw::ExpanderRow {
     row.add_suffix(&toggle);
     let edit = {
         let (store, id) = (store.clone(), id.to_owned());
-        move |change: Box<dyn FnOnce(&mut kammil_core::config::App)>| store.edit(|c| c.edit_app(&id, change))
+        move |change: Box<dyn FnOnce(&mut App)>| store.edit(|c| c.edit_app(&id, change))
     };
     toggle.connect_active_notify({
         let edit = edit.clone();
@@ -98,6 +111,25 @@ fn row(store: &Store, id: &str) -> adw::ExpanderRow {
             edit(Box::new(move |app| app.enabled = Some(on)));
         }
     });
+    for (title, general, own) in HELP {
+        let on = {
+            let (store, id) = (store.clone(), id.to_owned());
+            move || general(&store.get().writing(&id))
+        };
+        let help = ui::switch(title, "", on(), {
+            let (store, edit, on) = (store.clone(), edit.clone(), on.clone());
+            move |wanted| {
+                if wanted != on() {
+                    // What is the same as everywhere goes on following that.
+                    let differs = wanted != general(&store.get().writing);
+                    edit(Box::new(move |app| *own(app) = differs.then_some(wanted)));
+                }
+            }
+        });
+        // It may have changed for all apps.
+        help.connect_map(move |help| help.set_active(on()));
+        row.add_row(&help);
+    }
     row.add_row(&ui::switch(
         "Collect typing history here",
         "Only while collecting is on under Personalization",

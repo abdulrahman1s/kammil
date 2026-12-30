@@ -1,7 +1,10 @@
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
 
 use crate::{
-    aids::{Aid, Kind, emoji, finished_word, selected_word},
+    aids::{Aid, Choice, Kind, emoji, finished_word, phrase, selected_word},
     text::{appended, first_word},
 };
 
@@ -64,11 +67,16 @@ pub enum Action {
         text: String,
         first: bool,
     },
-    /// Replace the selection, or this many bytes before the caret.
+    /// Replace the selection, or this many bytes before and after the caret.
+    /// The caret ends up between `text` and `tail`.
     Replace {
         bytes: usize,
+        after: usize,
         text: String,
+        tail: String,
     },
+    /// This word is right, whatever a dictionary says.
+    Learn(String),
     /// Ask for a completion. The answer comes back with the same id.
     Request {
         id: u64,
@@ -93,11 +101,24 @@ pub struct Response {
 
 /// After Escape the field stays quiet for this long.
 const PAUSE: Duration = Duration::from_secs(5);
+/// For this long after a replacement, Backspace takes it back.
+const UNDO: Duration = Duration::from_secs(10);
+
+/// What Backspace takes back.
+#[derive(Debug)]
+struct Undo {
+    text: String,
+    tail: String,
+    old: String,
+    until: Instant,
+}
 
 /// Decides what to show, insert and ask for. It performs nothing itself.
 #[derive(Debug, Default)]
 pub struct Controller {
     pub bindings: Bindings,
+    /// Phrases by their shortcut.
+    pub replacements: BTreeMap<String, String>,
     field: Option<Field>,
     hint: String,
     aid: Option<Aid>,
@@ -109,6 +130,7 @@ pub struct Controller {
     /// report it once more before it has handled the insertion.
     stale: Option<String>,
     paused_until: Option<Instant>,
+    undo: Option<Undo>,
     /// Something was typed since this field got the keyboard.
     writing: bool,
     /// The next change comes from Ctrl+V.
@@ -135,6 +157,7 @@ impl Controller {
         let Some(new) = field.filter(|f| !f.secure) else {
             self.field = None;
             self.stale = None;
+            self.undo = None;
             self.paused_until = None;
             self.writing = false;
             self.pasting = false;
@@ -160,7 +183,9 @@ impl Controller {
                     self.field = Some(new);
                     return actions;
                 }
-                if let Some(rest) = self.hint.strip_prefix(typed).filter(|r| !r.is_empty()) {
+                // A shortcut of the user goes before a hint that has the same letters.
+                let short = phrase(&self.replacements, &new.before).is_some();
+                if let Some(rest) = self.hint.strip_prefix(typed).filter(|r| !r.is_empty() && !short) {
                     self.hint = rest.to_owned();
                     actions.push(Action::Show(self.hint.clone()));
                     if typed.ends_with(char::is_whitespace) && finished_word(&new.before).is_some() {
@@ -182,7 +207,8 @@ impl Controller {
         // needs no help. A selected word may be about to be copied, unless it
         // is in a text that is being written.
         let help = if new.selected.is_empty() {
-            wrote || (!pasted && self.writing && emoji(&new.before).is_some())
+            let named = || emoji(&new.before).is_some() || phrase(&self.replacements, &new.before).is_some();
+            wrote || (!pasted && self.writing && named())
         } else {
             self.writing
         };
@@ -259,24 +285,60 @@ impl Controller {
     pub fn on_pick(&mut self, choice: usize, now: Instant) -> Vec<Action> {
         let mut actions = Vec::new();
         let Some(aid) = &self.aid else { return actions };
-        let Some(text) = aid.choices.get(choice).map(|choice| choice.text.clone()) else { return actions };
-        let mut bytes = 0;
-        let kind = aid.kind;
-        if let Some(field) = &mut self.field {
-            let old = field.before.clone();
-            if kind == Kind::Words {
-                field.selected.clear();
-            } else if field.before.ends_with(&aid.old) {
-                bytes = aid.old.len();
-                field.before.truncate(old.len() - bytes);
-            }
-            field.before.push_str(&text);
-            self.stale = Some(old);
+        let Some(Choice { text, tail, learn, .. }) = aid.choices.get(choice).cloned() else { return actions };
+        let (kind, old) = (aid.kind, aid.old.clone());
+        self.undo = None;
+        if learn {
+            self.drop_hint(&mut actions);
+            actions.push(Action::Learn(text));
+            self.request(now, &mut actions);
+            return actions;
         }
-        self.drop_hint(&mut actions);
-        actions.push(Action::Replace { bytes, text });
-        self.request(now, &mut actions);
+        let fits = kind != Kind::Words && self.before().ends_with(&old);
+        self.replace(if fits { old.len() } else { 0 }, 0, &text, &tail, &mut actions);
+        if matches!(kind, Kind::Typo | Kind::Phrase) {
+            self.undo = Some(Undo { text, tail: tail.clone(), old, until: now + UNDO });
+        }
+        // The caret has yet to go where a hint would be.
+        if tail.is_empty() {
+            self.request(now, &mut actions);
+        }
         actions
+    }
+
+    fn replace(&mut self, bytes: usize, after: usize, text: &str, tail: &str, actions: &mut Vec<Action>) {
+        if let Some(field) = &mut self.field {
+            self.stale = Some(field.before.clone());
+            field.selected.clear();
+            field.before.truncate(field.before.len() - bytes);
+            field.before.push_str(text);
+            field.after.replace_range(..after, tail);
+        }
+        self.drop_hint(actions);
+        actions.push(Action::Replace { bytes, after, text: text.to_owned(), tail: tail.to_owned() });
+    }
+
+    /// Until then the keys have to come here, as Backspace may undo something.
+    pub fn undo_until(&self) -> Option<Instant> {
+        self.undo.as_ref().map(|undo| undo.until)
+    }
+
+    /// Backspace right after a replacement brings back what was typed.
+    fn on_undo_key(&mut self, key: Key, now: Instant) -> Option<Response> {
+        if is_modifier(key.sym) {
+            return None;
+        }
+        let Undo { text, tail, old, until } = self.undo.take()?;
+        let field = self.field.as_ref()?;
+        let there = field.selected.is_empty() && field.before.ends_with(&text) && field.after.starts_with(&tail);
+        if key != BACKSPACE || now > until || !there {
+            return None;
+        }
+        let mut actions = Vec::new();
+        self.replace(text.len(), tail.len(), &old, "", &mut actions);
+        // It was wanted like this, so nothing is offered for it.
+        self.last_id += 1;
+        Some(Response { consumed: true, actions })
     }
 
     /// The app gets this key. If it changes more than the end of the text, what
@@ -292,6 +354,9 @@ impl Controller {
     }
 
     pub fn on_key(&mut self, key: Key, now: Instant) -> Response {
+        if let Some(response) = self.on_undo_key(key, now) {
+            return response;
+        }
         if self.aid.is_some() {
             return self.on_aid_key(key, now);
         }
@@ -362,6 +427,7 @@ impl Controller {
 
 /// Shift+Tab. The usual key, grave, writes a letter on Arabic keyboards.
 const ACCEPT_ALL: Key = Key { sym: 0xfe20, mods: Mods { ctrl: false, alt: false, shift: true, logo: false } };
+const BACKSPACE: Key = Key { sym: 0xff08, mods: Mods { ctrl: false, alt: false, shift: false, logo: false } };
 const UP: u32 = 0xff52;
 const DOWN: u32 = 0xff54;
 
@@ -388,6 +454,11 @@ fn edits(key: Key) -> bool {
         || (key.mods.ctrl && b"acvxyz".iter().any(|c| key.sym == u32::from(*c)))
 }
 
+/// Shift, Ctrl, AltGr and the like, which do nothing alone.
+fn is_modifier(sym: u32) -> bool {
+    matches!(sym, 0xffe1..=0xffee | 0xfe01..=0xfe13 | 0xff7e | 0xff7f)
+}
+
 /// 0 for the key 1, and so on; also on the number pad and in Arabic.
 fn digit(sym: u32) -> Option<usize> {
     [0x31, 0xffb1, 0x100_0661].into_iter().find_map(|one| sym.checked_sub(one).filter(|n| *n < 9)).map(|n| n as usize)
@@ -396,7 +467,7 @@ fn digit(sym: u32) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::aids::{Choice, emoji};
+    use crate::aids::filled;
 
     const TAB: u32 = 0xff09;
 
@@ -570,8 +641,16 @@ mod tests {
     }
 
     fn words(old: &str, new: &[&str]) -> Aid {
-        let choice = |w: &&str| Choice { label: w.to_string(), text: w.to_string() };
+        let choice = |w: &&str| Choice { label: w.to_string(), text: w.to_string(), ..Default::default() };
         Aid::new(Kind::Words, old, new.iter().map(choice).collect()).unwrap()
+    }
+
+    fn replace(bytes: usize, text: &str) -> Action {
+        Action::Replace { bytes, after: 0, text: text.into(), tail: String::new() }
+    }
+
+    fn offered(typed: &str, phrase: &str) -> Aid {
+        filled(typed, phrase, &jiff::ZonedDateTime::default(), "").unwrap()
     }
 
     #[test]
@@ -586,10 +665,90 @@ mod tests {
         // Digits belong to the shortcode.
         assert!(!c.on_key(key(0x31), now).consumed);
         let r = c.on_key(key(TAB), now);
-        assert!(r.actions.contains(&Action::Replace { bytes: 5, text: "🎉".into() }), "{r:?}");
+        assert!(r.actions.contains(&replace(5, "🎉")), "{r:?}");
         assert!(matches!(r.actions.last(), Some(Action::Request { field, .. }) if field.before == "Nice 🎉"));
         assert_eq!(c.on_field(field("Nice :tada"), now), []);
         assert_eq!(c.on_field(field("Nice 🎉"), now), []);
+    }
+
+    #[test]
+    fn a_shortcut_is_offered_and_tab_takes_it() {
+        let now = Instant::now();
+        // Also where the hint goes on with the same letters.
+        let shown = || {
+            let mut c = showing("ok om", "w soon");
+            c.replacements = [("omw".to_owned(), "On my way!".to_owned())].into();
+            let actions = c.on_field(field("ok omw"), now);
+            assert!(matches!(actions[..], [.., Action::Request { id: 2, .. }]), "{actions:?}");
+            let aid = offered("omw", "On my way!");
+            assert_eq!(c.on_aid(2, aid.clone()), [Action::Offer(aid)]);
+            c
+        };
+        let mut c = shown();
+        let actions = c.on_key(key(TAB), now).actions;
+        assert!(actions.contains(&replace(3, "On my way!")), "{actions:?}");
+        assert_eq!(c.before(), "ok On my way!");
+
+        let replaces = |actions: &[Action]| actions.iter().any(|a| matches!(a, Action::Replace { .. }));
+        let mut c = shown();
+        let actions = c.on_field(field("ok omw "), now);
+        assert!(actions.contains(&Action::Hide) && !replaces(&actions), "typing on keeps it");
+        let actions = c.on_field(field("ok omw"), now);
+        assert!(matches!(actions.last(), Some(Action::Request { .. })), "offered again after erasing");
+        let r = shown().on_key(key(0xff1b), now);
+        assert!(r.consumed && !replaces(&r.actions), "Esc");
+    }
+
+    #[test]
+    fn backspace_brings_back_what_was_typed() {
+        let now = Instant::now();
+        let shift = key(0xffe1);
+        let taken = |phrase: &str| {
+            let mut c = showing("ok omw", " soon");
+            c.on_aid(1, offered("omw", phrase));
+            assert!(c.on_key(key(TAB), now).consumed);
+            c
+        };
+        let mut c = taken("On my way!");
+        assert_eq!(c.on_key(shift, now), Response::default());
+        // Also with a new hint on the screen.
+        assert_eq!(c.on_completion(2, " Wait"), [Action::Show(" Wait".into())]);
+        let r = c.on_key(BACKSPACE, now);
+        assert_eq!(r, Response { consumed: true, actions: vec![Action::Cancel, Action::Hide, replace(10, "omw")] });
+        assert_eq!(c.on_field(field("ok On my way!"), now), [], "the app is late");
+        assert_eq!(c.on_field(field("ok omw"), now), []);
+        assert!(!c.on_key(BACKSPACE, now).consumed, "only once");
+
+        assert!(!taken("On my way!").on_key(BACKSPACE, now + UNDO * 2).consumed, "too late");
+        let mut c = taken("On my way!");
+        c.on_key(key(0x61), now);
+        assert!(!c.on_key(BACKSPACE, now).consumed, "something was typed");
+        let mut c = taken("On my way!");
+        c.on_field(field("ok"), now);
+        assert!(!c.on_key(BACKSPACE, now).consumed, "it is gone");
+
+        let mut c = taken("Dear {cursor},\nOmar");
+        // The caret goes there step by step.
+        for (before, after) in [("ok Dear ,\nOmar", ""), ("ok Dear ,", "\nOmar"), ("ok Dear ", ",\nOmar")] {
+            c.on_field(Some(Field { after: after.into(), ..field(before).unwrap() }), now);
+        }
+        let undone = Action::Replace { bytes: 5, after: 6, text: "omw".into(), tail: String::new() };
+        assert_eq!(c.on_key(BACKSPACE, now).actions.last(), Some(&undone));
+        assert_eq!((c.before(), c.field.as_ref().unwrap().after.as_str()), ("ok omw", ""));
+    }
+
+    #[test]
+    fn a_right_word_is_learned() {
+        let now = Instant::now();
+        let mut c = showing("ask Kamil ", "now");
+        let mut typo = Aid { kind: Kind::Typo, ..words("Kamil ", &["Camel ", "Kamil"]) };
+        typo.choices[1].learn = true;
+        c.on_aid(1, typo);
+        c.on_key(key(DOWN), now);
+        let actions = c.on_key(key(TAB), now).actions;
+        assert!(matches!(&actions[..], [.., Action::Learn(word), Action::Request { .. }] if word == "Kamil"));
+        assert_eq!(c.before(), "ask Kamil ");
+        assert!(!c.on_key(BACKSPACE, now).consumed);
     }
 
     #[test]
@@ -603,7 +762,7 @@ mod tests {
         assert_eq!(c.on_point(1), [], "nothing new");
         assert_eq!((c.on_point(99), c.on_pick(99, now)), (vec![], vec![]));
         let actions = c.on_pick(1, now);
-        assert!(actions.contains(&Action::Replace { bytes: 4, text: aid.choices[1].text.clone() }), "{actions:?}");
+        assert!(actions.contains(&replace(4, &aid.choices[1].text)), "{actions:?}");
         assert_eq!(c.on_pick(1, now), [], "a second click");
     }
 
@@ -618,7 +777,7 @@ mod tests {
         assert_eq!(c.on_key(key(0x33), now), Response::default());
         assert!(matches!(&c.on_key(key(DOWN), now).actions[..], [Action::Offer(aid)] if aid.selected == 1));
         let r = c.on_key(key(0x31), now);
-        assert!(r.consumed && r.actions.contains(&Action::Replace { bytes: 0, text: "nice".into() }), "{r:?}");
+        assert!(r.consumed && r.actions.contains(&replace(0, "nice")), "{r:?}");
     }
 
     #[test]

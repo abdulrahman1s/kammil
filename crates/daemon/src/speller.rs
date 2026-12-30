@@ -1,7 +1,13 @@
 //! Looks up finished words, beside the Wayland loop: a dictionary takes a
 //! moment to load, and finding corrections is slow.
 
-use std::{collections::BTreeMap, path::PathBuf, sync::mpsc, thread, time::Instant};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    sync::{Arc, RwLock, mpsc},
+    thread,
+    time::Instant,
+};
 
 use anyhow::Result;
 use kammil_core::aids::{Aid, Choice, Kind, distance, finished_word, is_arabic};
@@ -10,11 +16,17 @@ use tracing::{debug, info, warn};
 
 use crate::mailbox::{News, Sender};
 
-pub struct Speller(mpsc::Sender<(u64, String)>);
+pub struct Speller {
+    orders: mpsc::Sender<(u64, String)>,
+    /// The user's own words in lower case.
+    own: Arc<RwLock<BTreeSet<String>>>,
+}
 
 impl Speller {
     pub fn start(news: Sender) -> Result<Self> {
         let (send, queue) = mpsc::channel::<(u64, String)>();
+        let own = Arc::new(RwLock::new(BTreeSet::new()));
+        let shared = own.clone();
         thread::Builder::new().name("speller".into()).spawn(move || {
             let mut dictionaries: Option<Vec<Dictionary>> = None;
             while let Ok(mut order) = queue.recv() {
@@ -22,17 +34,22 @@ impl Speller {
                     order = newer;
                 }
                 let (id, before) = order;
-                if let Some(aid) = correct(dictionaries.get_or_insert_with(load), &before) {
+                if let Some(aid) = correct(dictionaries.get_or_insert_with(load), &shared.read().unwrap(), &before) {
                     news.send(News::Aid { id, aid });
                 }
             }
         })?;
-        Ok(Self(send))
+        Ok(Self { orders: send, own })
+    }
+
+    /// These words are right, too.
+    pub fn learn(&self, words: &BTreeSet<String>) {
+        *self.own.write().unwrap() = words.iter().map(|word| word.to_lowercase()).collect();
     }
 
     pub fn check(&self, id: u64, before: &str) {
         if finished_word(before).is_some() {
-            let _ = self.0.send((id, before.to_owned()));
+            let _ = self.orders.send((id, before.to_owned()));
         }
     }
 }
@@ -78,8 +95,8 @@ fn load() -> Vec<Dictionary> {
     dictionaries
 }
 
-fn correct(dictionaries: &[Dictionary], before: &str) -> Option<Aid> {
-    let known = |word: &str| dictionaries.iter().any(|d| d.check(word));
+fn correct(dictionaries: &[Dictionary], own: &BTreeSet<String>, before: &str) -> Option<Aid> {
+    let known = |word: &str| dictionaries.iter().any(|d| d.check(word)) || own.contains(&word.to_lowercase());
     let (word, tail) = finished_word(before)?;
     if dictionaries.is_empty() || known(word) {
         return None;
@@ -105,8 +122,10 @@ fn correct(dictionaries: &[Dictionary], before: &str) -> Option<Aid> {
     });
     debug!(ms = started.elapsed().as_millis() as u64, useful = best.is_some(), "spelling");
     let best = best?;
-    let choice = Choice { text: format!("{best}{tail}"), label: best };
-    Aid::new(Kind::Typo, &format!("{word}{tail}"), vec![choice])
+    let right = Choice { text: format!("{best}{tail}"), label: best, ..Default::default() };
+    let label = format!("Add “{word}” to dictionary");
+    let learn = Choice { label, text: word.to_owned(), learn: true, ..Default::default() };
+    Aid::new(Kind::Typo, &format!("{word}{tail}"), vec![right, learn])
 }
 
 #[cfg(test)]
@@ -117,18 +136,20 @@ mod tests {
     fn corrections() {
         let words = "8\nI\nthe\nreceive\nletter\nthis\nwill\nyour\ntomorrow\n";
         let dictionary = Dictionary::new("SET UTF-8\nTRY esianrtolcdugmphbyfvkwz\nREP 1\nREP ie ei\n", words).unwrap();
+        let own = ["kammil".to_owned()].into();
         let fix = |before: &str| {
-            correct(std::slice::from_ref(&dictionary), before).map(|a| (a.old, a.choices[0].text.clone()))
+            correct(std::slice::from_ref(&dictionary), &own, before).map(|a| (a.old, a.choices[0].text.clone()))
         };
         assert_eq!(fix("I will recieve "), Some(("recieve ".into(), "receive ".into())));
         assert_eq!(fix("Your lettr, "), Some(("lettr, ".into(), "letter, ".into())));
         assert_eq!(fix("I will receive "), None);
+        assert_eq!((fix("this Kammil "), fix("the kammil, ")), (None, None), "learned");
         assert_eq!(
             fix("I will recive your lettr tomorow, "),
             Some(("tomorow, ".into(), "tomorrow, ".into())),
             "typo after typo"
         );
         assert_eq!(fix("Ich habe deinen lettr "), None, "another language");
-        assert_eq!(correct(&[], "recieve "), None);
+        assert_eq!(correct(&[], &own, "recieve "), None);
     }
 }

@@ -58,7 +58,7 @@ check "and encrypted" sh -c "! grep -qaE 'Hello|more|TextWin' '$data/history.bin
 grep "typing history" "$work/daemon.log"
 check "nothing written is logged" sh -c "! grep -q Hello '$work/daemon.log'"
 
-for page in ${PAGES:-setup general personalization shortcuts apps statistics about}; do
+for page in ${PAGES:-setup general personalization replacements shortcuts apps statistics about}; do
   on_bus env GTK_A11Y=none ADW_DEBUG_COLOR_SCHEME=${SCHEME:-prefer-dark} "$bin/kammil-app" $page 2> "$work/app-$page.log" & app=$!
   wait_for 10 sh -c "NIRI_SOCKET='$niri_socket' niri msg windows | grep -q Kammil.Settings"
   sleep 1.6

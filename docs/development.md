@@ -24,7 +24,7 @@ nix develop                # compiler, libraries and the test desktop
 cargo build
 cargo test                 # unit tests, and random text and events
 scripts/e2e                # hints, keys, passwords, crashes
-tests/aids.sh              # emoji, corrections, other words
+tests/aids.sh              # emoji, corrections, other words, shortcuts, undo, dictionary
 tests/arabic.sh            # right-to-left and mixed text
 tests/settings.sh          # settings window, statistics, history
 tests/models.sh            # models page, pausing and resuming a download

@@ -1,7 +1,7 @@
 //! The settings file, shared by the daemon and the settings app.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io::Write,
     path::{Path, PathBuf},
 };
@@ -19,10 +19,14 @@ pub struct Config {
     /// Keep what is written, encrypted. Whether the AI gets to see it is up to
     /// `context.history`.
     pub collect: bool,
+    /// Words that are never wrong.
+    pub dictionary: BTreeSet<String>,
     pub keys: Keys,
     pub writing: Writing,
     pub ai: Ai,
     pub context: Context,
+    /// Phrases by the shortcut that is typed for them.
+    pub replacements: BTreeMap<String, String>,
     /// By app ID, as `niri msg windows` shows it.
     pub apps: BTreeMap<String, App>,
 }
@@ -42,6 +46,8 @@ pub struct Writing {
     pub typos: bool,
     /// Offer emoji for `:shortcode`.
     pub emoji: bool,
+    /// Offer the phrase for one of the shortcuts in `replacements`.
+    pub replacements: bool,
     /// Offer other words for a selected one.
     pub synonyms: bool,
     /// Hints also where text follows the caret.
@@ -106,6 +112,15 @@ pub struct App {
     pub private: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub instructions: String,
+    /// These differ here from what `writing` says for all apps.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typos: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub emoji: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replacements: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub synonyms: Option<bool>,
 }
 
 impl Default for Config {
@@ -115,10 +130,12 @@ impl Default for Config {
             instructions: String::new(),
             statistics: true,
             collect: false,
+            dictionary: BTreeSet::new(),
             keys: Keys::default(),
             writing: Writing::default(),
             ai: Ai::default(),
             context: Context::default(),
+            replacements: BTreeMap::new(),
             apps: BTreeMap::new(),
         }
     }
@@ -132,7 +149,7 @@ impl Default for Keys {
 
 impl Default for Writing {
     fn default() -> Self {
-        Self { typos: true, emoji: true, synonyms: true, inside: true, only_word: false }
+        Self { typos: true, emoji: true, replacements: true, synonyms: true, inside: true, only_word: false }
     }
 }
 
@@ -181,6 +198,18 @@ impl Config {
     pub fn allows(&self, app_id: &str) -> bool {
         let chosen = self.apps.get(app_id).and_then(|app| app.enabled);
         self.enabled && !Self::never(app_id) && chosen.unwrap_or(Self::on_by_default(app_id))
+    }
+
+    /// The help that this app gets.
+    pub fn writing(&self, app_id: &str) -> Writing {
+        let mut writing = self.writing.clone();
+        if let Some(app) = self.apps.get(app_id) {
+            writing.typos = app.typos.unwrap_or(writing.typos);
+            writing.emoji = app.emoji.unwrap_or(writing.emoji);
+            writing.replacements = app.replacements.unwrap_or(writing.replacements);
+            writing.synonyms = app.synonyms.unwrap_or(writing.synonyms);
+        }
+        writing
     }
 
     pub fn never(app_id: &str) -> bool {
@@ -270,6 +299,13 @@ mod tests {
         assert!(c.allows("brave-origin") && !c.collects("brave-origin"));
         c.edit_app("brave-origin", |app| app.private = false);
         assert!(!c.apps.contains_key("brave-origin"));
+        c.edit_app("zed", |app| (app.typos, app.synonyms) = (Some(false), Some(true)));
+        c.writing.synonyms = false;
+        let (here, there) = (c.writing("zed"), c.writing("mail"));
+        assert_eq!((here.typos, here.emoji, here.synonyms), (false, true, true));
+        assert_eq!(there, c.writing);
+        c.edit_app("zed", |app| (app.typos, app.synonyms) = (None, None));
+        assert!(!c.apps.contains_key("zed"));
         c.enabled = false;
         assert!(!c.allows("brave-origin"));
     }
@@ -281,7 +317,19 @@ mod tests {
         assert_eq!(Config::load(&path), Ok(Config::default()));
         let mut c = Config { instructions: "أسلوب ودي".into(), ..Default::default() };
         c.ai.service = Service::Anthropic;
-        c.apps.insert("x.y".into(), App { enabled: Some(false), private: true, instructions: "short".into() });
+        c.apps.insert(
+            "x.y".into(),
+            App {
+                enabled: Some(false),
+                private: true,
+                instructions: "short".into(),
+                emoji: Some(false),
+                ..Default::default()
+            },
+        );
+        c.dictionary.insert("كمّل".into());
+        c.replacements.insert("omw".into(), "On my way!".into());
+        c.replacements.insert(":ش \"".into(), "شكرًا = 'ok'\n\n\"Omar\"\n".into());
         c.save(&path).unwrap();
         assert_eq!(Config::load(&path), Ok(c));
         std::fs::write(&path, "[keys]\naccept_word = 'Right'\n").unwrap();

@@ -38,14 +38,19 @@ impl Store {
         self.config.borrow()
     }
 
-    /// Changes the settings now and saves them a moment later.
-    pub fn edit(&self, change: impl FnOnce(&mut Config)) {
-        // The tray writes the same file, so begin with what it says.
+    /// Reads what the daemon or somebody else may have changed.
+    pub fn refresh(&self) {
         if self.timer.borrow().is_none()
             && let Ok(config) = Config::load(&Config::path())
         {
             *self.config.borrow_mut() = config;
         }
+    }
+
+    /// Changes the settings now and saves them a moment later.
+    pub fn edit(&self, change: impl FnOnce(&mut Config)) {
+        // The tray writes the same file, so begin with what it says.
+        self.refresh();
         change(&mut self.config.borrow_mut());
         if let Some(timer) = self.timer.take() {
             timer.remove();

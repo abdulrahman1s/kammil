@@ -44,6 +44,26 @@ pub fn button(label: &str, class: Option<&str>) -> gtk::Button {
     button
 }
 
+/// A list with a frame, and what it says when it is empty.
+pub fn list(empty: &str) -> gtk::ListBox {
+    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
+    let label = gtk::Label::builder().label(empty).margin_top(18).margin_bottom(18).css_classes(["dim-label"]).build();
+    list.set_placeholder(Some(&label));
+    list
+}
+
+/// For a row with this name.
+pub fn delete_button(name: &str, clicked: impl Fn() + 'static) -> gtk::Button {
+    let button = gtk::Button::builder()
+        .icon_name("user-trash-symbolic")
+        .tooltip_text(format!("Delete {name}"))
+        .valign(gtk::Align::Center)
+        .css_classes(["flat"])
+        .build();
+    button.connect_clicked(move |_| clicked());
+    button
+}
+
 /// Asks before something that cannot be undone.
 pub fn confirm(on: &impl IsA<gtk::Widget>, title: &str, text: &str, verb: &str, confirmed: impl Fn() + 'static) {
     let dialog = adw::AlertDialog::new(Some(title), Some(text));

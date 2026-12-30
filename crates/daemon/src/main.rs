@@ -1,5 +1,6 @@
 mod browser;
 mod bus;
+mod clipboard;
 mod keyboard;
 mod mailbox;
 mod mouse;
@@ -19,8 +20,11 @@ use std::{
 
 use anyhow::{Context as _, Result, bail};
 use browser::Page;
+use clipboard::Clipboard;
+use jiff::ZonedDateTime;
 use kammil_core::{
     Action, Bindings, Config, Controller, Field, Place, Prompt, aids,
+    config::Writing,
     direction::{self, Direction, Sense},
     first_word,
     journal::Journal,
@@ -98,6 +102,9 @@ pub struct State {
     in_word: bool,
     inside: bool,
     config: Config,
+    /// The help that the app with the focus gets.
+    writing: Writing,
+    clipboard: Clipboard,
     window: Window,
     /// The app that the journal is about; it can finish after a switch.
     writing_in: String,
@@ -172,6 +179,13 @@ impl State {
         self.perform(actions, qh)
     }
 
+    /// Follows the settings for the app that has the focus.
+    fn adapt(&mut self) {
+        self.writing = self.config.writing(&self.window.app_id);
+        self.controller.replacements =
+            if self.writing.replacements { self.config.replacements.clone() } else { Default::default() };
+    }
+
     /// Saves settings that were changed here and not in the settings app.
     fn save(&self) {
         if let Err(error) = self.config.save(&Config::path()) {
@@ -221,6 +235,7 @@ impl State {
             News::Reload => match Config::load(&Config::path()) {
                 Ok(config) => {
                     self.controller.bindings = bindings(&config);
+                    self.speller.learn(&config.dictionary);
                     if config.ai != self.config.ai {
                         self.thinker.switch(config.ai.clone());
                     }
@@ -246,6 +261,7 @@ impl State {
                 self.scribe.forget();
             }
         }
+        self.adapt();
         self.update(qh)
     }
 
@@ -269,12 +285,20 @@ impl State {
                     self.popup.show(Content::Aid(aid), qh)?;
                     self.take_grab(qh);
                 }
-                Action::Replace { bytes, text } => {
-                    if bytes > 0 {
-                        self.input_method.delete_surrounding_text(bytes as u32, 0);
+                Action::Replace { bytes, after, text, tail } => {
+                    if bytes + after > 0 {
+                        self.input_method.delete_surrounding_text(bytes as u32, after as u32);
                     }
-                    self.input_method.commit_string(text);
+                    self.input_method.commit_string(text + &tail);
                     self.input_method.commit(self.serial);
+                    // An input method cannot place the caret, but arrow keys can.
+                    let rtl = mostly_arabic(&tail).unwrap_or(self.popup.rtl);
+                    self.keyboard.tap(if rtl { keyboard::RIGHT } else { keyboard::LEFT }, keyboard::caret_stops(&tail));
+                }
+                Action::Learn(word) => {
+                    self.config.dictionary.insert(word);
+                    self.speller.learn(&self.config.dictionary);
+                    self.save();
                 }
                 Action::Hide => {
                     self.popup.clear(qh)?;
@@ -289,7 +313,7 @@ impl State {
                 }
                 Action::Request { id, field } => self.request(id, field, qh)?,
                 Action::Check { id, before } => {
-                    if self.config.writing.typos {
+                    if self.writing.typos {
                         self.speller.check(id, &before);
                     }
                 }
@@ -301,7 +325,7 @@ impl State {
 
     /// Finds out who can help with this text.
     fn request(&mut self, id: u64, field: Field, qh: &QueueHandle<Self>) -> Result<()> {
-        let writing = &self.config.writing;
+        let writing = &self.writing;
         if !field.selected.is_empty() {
             if writing.synonyms {
                 let Field { before, selected, after, .. } = field;
@@ -309,9 +333,14 @@ impl State {
             }
             return Ok(());
         }
-        if writing.emoji
-            && let Some(aid) = aids::emoji(&field.before)
-        {
+        let mut aid = None;
+        if let Some((typed, phrase)) = aids::phrase(&self.controller.replacements, &field.before) {
+            if aids::asks_clipboard(&phrase) {
+                return self.clipboard.offer(id, typed, phrase);
+            }
+            aid = aids::filled(typed, &phrase, &ZonedDateTime::now(), "");
+        }
+        if let Some(aid) = aid.or_else(|| writing.emoji.then(|| aids::emoji(&field.before)).flatten()) {
             let actions = self.controller.on_aid(id, aid);
             return self.perform(actions, qh);
         }
@@ -346,6 +375,7 @@ impl State {
     }
 
     fn key(&mut self, time: u32, code: u32, pressed: bool, qh: &QueueHandle<Self>) -> Result<()> {
+        self.keyboard.time = time;
         if self.release_at.is_some() {
             self.release_at = Some(Instant::now() + GRAB_LINGER);
         }
@@ -370,6 +400,7 @@ impl State {
     /// Releases an idle grab and says how long until this has to run again.
     fn tick(&mut self) -> Option<Duration> {
         let at = self.release_at?;
+        let at = self.controller.undo_until().map_or(at, |until| until.max(at));
         let left = at.saturating_duration_since(Instant::now());
         if left.is_zero() && self.keyboard.swallowed.is_empty() {
             self.release_grab();
@@ -523,6 +554,7 @@ fn main() -> Result<()> {
     let keyboards: ZwpVirtualKeyboardManagerV1 = globals.bind(&qh, 1..=1, ()).context(missing)?;
 
     let input_method = methods.get_input_method(&seat, &qh, ());
+    let clipboard = Clipboard::new(globals.bind(&qh, 1..=1, ()).ok(), &seat, sender.clone(), &qh);
     let mut state = State {
         popup: Popup::new(&compositor, &subcompositor, &shm, &input_method, &qh)?,
         mouse: mouse::Mouse::new(globals.bind(&qh, 1..=1, ()).ok()),
@@ -534,6 +566,8 @@ fn main() -> Result<()> {
         pending: Pending::default(),
         serial: 0,
         controller: Controller::new(bindings(&config)),
+        writing: Writing::default(),
+        clipboard,
         thinker: Thinker::start(config.ai.clone(), sender.clone(), status.clone())?,
         tally: Tally::start()?,
         speller: Speller::start(sender.clone())?,
@@ -549,6 +583,8 @@ fn main() -> Result<()> {
         status: status.clone(),
         stopped: false,
     };
+    state.adapt();
+    state.speller.learn(&state.config.dictionary);
     queue.roundtrip(&mut state)?;
     niri::watch(sender.clone())?;
     bus::start(sender, status)?;

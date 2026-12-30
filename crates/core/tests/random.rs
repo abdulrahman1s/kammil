@@ -226,13 +226,15 @@ impl Desk {
                     assert!(!text.is_empty());
                     self.field.as_mut().expect("text only goes into a field").before.push_str(&text);
                 }
-                Action::Replace { bytes, text } => {
+                Action::Replace { bytes, after, text, tail } => {
                     let field = self.field.as_mut().expect("text only goes into a field");
                     field.selected.clear();
                     let start = field.before.len().checked_sub(bytes).expect("only text that is there goes away");
                     field.before.truncate(start); // panics inside a letter
                     field.before.push_str(&text);
+                    field.after.replace_range(..after, &tail);
                 }
+                Action::Learn(word) => assert!(!word.is_empty()),
                 Action::Request { id, field } => {
                     assert_eq!(Some(&field), self.field.as_ref(), "asked about another text");
                     assert!(!field.secure);
@@ -249,9 +251,10 @@ fn any_order_of_events_keeps_app_and_daemon_together() {
     const KEYS: [u32; 8] = [0xff09, 0x60, 0xff1b, 0xff54, 0xff52, 0xff08, 0x31, 0x61]; // Tab ` Esc Down Up Backspace 1 a
     let mut random = Random(5);
     let mut controller = Controller::default();
+    controller.replacements = [("a", "an a"), (":smile", "🙂"), ("لا", "نعم")].map(|(s, p)| (s.into(), p.into())).into();
     let mut desk = Desk::default();
     let mut now = Instant::now();
-    let (mut accepted, mut aided, mut consumed) = (0, 0, 0);
+    let (mut accepted, mut aided, mut consumed, mut undos) = (0, 0, 0, 0);
     for step in 0..200_000 {
         now += Duration::from_millis(random.below(8000) as u64);
         let old = desk.field.clone();
@@ -273,8 +276,13 @@ fn any_order_of_events_keeps_app_and_daemon_together() {
                 } else {
                     (Kind::Words, field.selected)
                 };
-                let choices =
-                    (0..1 + random.below(3)).map(|i| format!("w{i}")).map(|w| Choice { label: w.clone(), text: w });
+                let tail = if kind == Kind::Typo { random.text(2) } else { String::new() };
+                let choices = (0..1 + random.below(3)).map(|i| format!("w{i}")).map(|w| Choice {
+                    label: w.clone(),
+                    text: w,
+                    tail: tail.clone(),
+                    learn: tail.len() == 1,
+                });
                 let aid = Aid::new(kind, &old, choices.collect()).unwrap();
                 let actions = controller.on_aid(desk.asked.unwrap_or(0), aid);
                 aided += actions.len();
@@ -282,10 +290,14 @@ fn any_order_of_events_keeps_app_and_daemon_together() {
             }
             7..=11 => {
                 let shift = random.below(6) == 0;
-                let key = Key { sym: KEYS[random.below(KEYS.len())], mods: Mods { shift, ..Default::default() } };
+                let undo = controller.undo_until().is_some() && random.below(2) == 0;
+                let sym = if undo { 0xff08 } else { KEYS[random.below(KEYS.len())] };
+                let key = Key { sym, mods: Mods { shift, ..Default::default() } };
                 let visible = desk.shown.is_some() || desk.offered.is_some();
                 let response = controller.on_key(key, now);
-                assert!(visible || !response.consumed, "a key was taken with nothing to see");
+                let undone = key.sym == 0xff08 && !shift && response.consumed;
+                undos += usize::from(undone);
+                assert!(visible || undone || !response.consumed, "a key was taken with nothing to see");
                 let hides = response.actions.iter().all(|a| matches!(a, Action::Hide | Action::Cancel));
                 assert!(response.consumed || hides, "the app gets the key as well");
                 consumed += usize::from(response.consumed);
@@ -324,5 +336,6 @@ fn any_order_of_events_keeps_app_and_daemon_together() {
         assert_eq!(controller.before(), open.map_or("", |f| f.before.as_str()), "{told}");
         assert!(open.is_some() || (desk.shown.is_none() && desk.offered.is_none()), "{told}");
     }
+    assert!(undos > 50, "only {undos} undone");
     assert!(accepted > 1_000 && aided > 1_000 && consumed > accepted, "{accepted} {aided} {consumed}: checks little");
 }
