@@ -1329,7 +1329,7 @@ dependencies = [
 
 [[package]]
 name = "kammil-app"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "gtk4",
@@ -1345,7 +1345,7 @@ dependencies = [
 
 [[package]]
 name = "kammil-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "emojis",
  "jiff",
@@ -1355,7 +1355,7 @@ dependencies = [
 
 [[package]]
 name = "kammil-daemon"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "cairo-rs",
@@ -1384,7 +1384,7 @@ dependencies = [
 
 [[package]]
 name = "kammil-engine"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anthropic",
  "anyhow",
@@ -1402,7 +1402,7 @@ dependencies = [
 
 [[package]]
 name = "kammil-testkit"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "gtk4",
@@ -1415,7 +1415,7 @@ dependencies = [
 
 [[package]]
 name = "kammil-vault"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "chacha20poly1305",
