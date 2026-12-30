@@ -10,7 +10,10 @@ use tokio::{sync::watch, time::timeout};
 use tracing::{debug, warn};
 use zbus::{Connection, ObjectPath, OwnedObjectPath, OwnedVariant, Variant, connection, zvariant::DynamicType};
 
-use crate::mailbox::{News, Sender};
+use crate::{
+    browser,
+    mailbox::{News, Sender},
+};
 
 /// More would slow down the first hint and says little.
 const NODES: usize = 1500;
@@ -70,10 +73,15 @@ impl Screen {
 async fn run(mut wanted: watch::Receiver<Want>, news: Sender) {
     let mut on = false;
     let mut bus = None;
+    let mut browser: Option<tokio::task::JoinHandle<()>> = None;
     while wanted.changed().await.is_ok() {
         let want = wanted.borrow_and_update().clone();
         if want.on != on {
             on = want.on;
+            if let Some(old) = browser.take() {
+                old.abort();
+            }
+            browser = on.then(|| tokio::spawn(browser::listen(news.clone())));
             if let Err(error) = share(on).await {
                 warn!("text of other programs: {error:#}");
             }

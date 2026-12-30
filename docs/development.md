@@ -32,7 +32,7 @@ tests/usecases.sh local    # two windows, undo, Esc, an AI that crashes
 tests/usecases.sh cloud    # a service that is slow or fails, and what it is sent
 tests/screen.sh            # the text around the field, and what stays private
 nix develop .#apps -c tests/realapps.sh firefox   # or chromium, editor
-nix develop .#apps -c tests/screen.sh firefox     # or chromium
+nix develop .#apps -c tests/screen.sh firefox     # or chromium, extension
 ```
 
 The desktop tests type real keys into a private niri inside a headless Sway and
@@ -91,6 +91,13 @@ In the eight "seen:" cases (656 letters, Gemma 4 E4B) somebody answers a message
 |---|---|---|---|
 | without the message (`--blind`) | 446 | 67 % | 31 % |
 | with it | 555 | 74 % | 47 % |
+
+Chromium shares nothing unless it is started with
+`--force-renderer-accessibility=complete`, and a browser that runs as another user
+cannot be asked at all. `browser/` is an extension that sends the same text to
+`daemon/browser.rs` on 127.0.0.1:41877, which listens only while the feature is on
+and hears only that extension. Another program could take the port while Kammil is
+not running, and would then get that text.
 
 Programs share their text only while `IsEnabled` of `org.a11y.Status` is set. The
 daemon sets it, and takes it back when the switch is turned off.

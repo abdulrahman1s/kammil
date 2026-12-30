@@ -19,6 +19,7 @@ for program in kammil-daemon kammil-app; do
 done
 for file in lib/systemd/user/kammil.service share/applications/io.github.abdulrahman1s.Kammil.Settings.desktop \
   share/icons/hicolor/scalable/apps/io.github.abdulrahman1s.Kammil.Settings.svg share/licenses/kammil/LICENSE \
+  share/kammil/browser/manifest.json \
   share/icons/Adwaita/index.theme; do
   test -s "/usr/$file"; echo "ok   /usr/$file"
 done

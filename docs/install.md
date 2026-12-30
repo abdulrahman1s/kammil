@@ -106,6 +106,27 @@ spawn-at-startup "kammil-daemon"
 
 API keys and the typing history need a keyring, such as `gnome-keyring`.
 
+## Chromium and Brave
+
+Hints work without this. To let them fit what the page shows, such as the message
+you are answering, switch on **General → Text around the field** in Kammil. Then
+choose one of two ways.
+
+**With the extension**, which also works for a browser in a sandbox that may reach
+local programs:
+
+1. Open `chrome://extensions` and switch on **Developer mode**.
+2. Press **Load unpacked** and choose `/usr/share/kammil/browser`, or on NixOS
+   `/run/current-system/sw/share/kammil/browser`.
+
+It sends the visible text before the field you write in, up to 1200 characters,
+to Kammil on your computer and nowhere else. It leaves out passwords and other
+fields.
+
+**With a flag**, and no extension: quit the browser and start it with
+`--force-renderer-accessibility=complete`. Pages can get a little slower, and
+other programs of yours can then read them too, as a screen reader does.
+
 ## NixOS
 
 ```nix

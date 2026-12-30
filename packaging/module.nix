@@ -32,6 +32,7 @@ in
       "services.kammil: only one input method can run at a time, so Kammil will not work beside i18n.inputMethod.";
     environment.systemPackages = [ cfg.package ];
     systemd.packages = [ cfg.package ];
+    environment.pathsToLink = [ "/share/kammil" ]; # the browser extension
     # For the text around the field. Without this NixOS tells apps not to share it.
     services.gnome.at-spi2-core.enable = lib.mkDefault true;
     systemd.user.services.kammil = {

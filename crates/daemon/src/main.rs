@@ -1,3 +1,4 @@
+mod browser;
 mod bus;
 mod keyboard;
 mod mailbox;
@@ -17,6 +18,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail};
+use browser::Page;
 use kammil_core::{
     Action, Bindings, Config, Controller, Field, Place, Prompt, aids,
     direction::{self, Direction, Sense},
@@ -207,6 +209,10 @@ impl State {
                 self.surroundings.on_look(id, text);
                 return Ok(());
             }
+            News::Page(page) => {
+                self.surroundings.page = page;
+                return Ok(());
+            }
             News::Window(window) => {
                 self.status.set(|s| s.app_id.clone_from(&window.app_id));
                 self.popup.window = window.width;
@@ -247,7 +253,7 @@ impl State {
         let Window { app_id, title, .. } = &self.window;
         let examples =
             if uses_history(&self.config) { self.examples.get(&self.scribe, app_id, &field.before) } else { &[] };
-        prompt(&self.config, Place { app_id, title, screen: &self.surroundings.text }, examples, field)
+        prompt(&self.config, Place { app_id, title, screen: self.surroundings.text(title) }, examples, field)
     }
 
     fn perform(&mut self, actions: Vec<Action>, qh: &QueueHandle<Self>) -> Result<()> {
@@ -384,6 +390,8 @@ struct Surroundings {
     reader: Screen,
     on: bool,
     text: String,
+    /// From the browser extension, which tells when it changes.
+    page: Page,
     /// Of the last look.
     id: u64,
     looked: Option<(i32, Instant)>,
@@ -394,7 +402,7 @@ impl Surroundings {
 
     fn start(news: mailbox::Sender, config: &Config) -> Result<Self> {
         let reader = Screen::start(news)?;
-        let mut new = Self { reader, on: false, text: String::new(), id: 0, looked: None };
+        let mut new = Self { reader, on: false, text: String::new(), page: Page::default(), id: 0, looked: None };
         new.switch(config);
         Ok(new)
     }
@@ -402,6 +410,9 @@ impl Surroundings {
     fn switch(&mut self, config: &Config) {
         self.on = uses_screen(config);
         self.reader.switch(self.on);
+        if !self.on {
+            self.page = Page::default();
+        }
         self.forget();
     }
 
@@ -426,6 +437,15 @@ impl Surroundings {
         self.id += 1;
         self.looked = Some((pid, Instant::now()));
         self.reader.look(Look { id: self.id, pid, title: window.title.clone() });
+    }
+
+    /// A browser adds its name to the title of the page.
+    fn text(&self, window: &str) -> &str {
+        // The rest can be a counter, as in "(2) Inbox".
+        let letters = |title: &str| title.chars().filter(|c| c.is_alphabetic()).collect::<String>();
+        let title = letters(&self.page.title);
+        let here = !title.is_empty() && letters(window).contains(&title);
+        if self.text.is_empty() && here { &self.page.text } else { &self.text }
     }
 
     fn on_look(&mut self, id: u64, text: String) {

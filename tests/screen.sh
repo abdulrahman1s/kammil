@@ -2,7 +2,7 @@
 # The text around the field: read when that is switched on, and never more than
 # was allowed.
 #   nix develop -c tests/screen.sh [chat]
-#   nix develop .#apps -c tests/screen.sh firefox|chromium
+#   nix develop .#apps -c tests/screen.sh firefox|chromium|extension
 cd "$(dirname "$0")/.." && . tests/desktop.sh
 app=${1:-chat}
 failed=0
@@ -64,9 +64,12 @@ case $app in
     printf 'user_pref("%s", %s);\n' browser.aboutwelcome.enabled false datareporting.policy.dataSubmissionEnabled false \
       browser.shell.checkDefaultBrowser false app.normandy.enabled false > "$work/profile/user.js"
     on_bus env MOZ_ENABLE_WAYLAND=1 firefox --no-remote --profile "$work/profile" "$page" ;;
-  chromium) on_bus chromium --user-data-dir="$work/profile" --no-first-run --no-default-browser-check --disable-sync \
+  chromium|extension)
+    if [ $app = chromium ]; then share=--force-renderer-accessibility=complete
+    else share="--load-extension=$PWD/browser --disable-features=DisableLoadExtensionCommandLineSwitch"; fi
+    on_bus chromium --user-data-dir="$work/profile" --no-first-run --no-default-browser-check --disable-sync \
     --password-store=basic --ozone-platform=wayland --enable-wayland-ime --wayland-text-input-version=3 \
-    --force-renderer-accessibility=complete ${SOFTWARE:+--disable-gpu} ${CI:+--no-sandbox} "$page" ;;
+    $share ${SOFTWARE:+--disable-gpu} ${CI:+--no-sandbox} "$page" ;;
   *) on_bus "$bin/textwin" chat "$work/text" ;;
 esac > "$work/app.log" 2>&1 &
 wait_for 40 grep -q active=true "$work/daemon.log" || { tail "$work/app.log"; exit 1; }
@@ -79,7 +82,7 @@ for secret in hunter2 4111 'A closed drawer' 'Attach a file' 'Home of the site' 
   check "but not \"$secret\"" unknown "$secret"
 done
 check "the text itself is there once" [ "$(asked | grep -o '>Hello<' | wc -l)" = 1 ]
-grep 'text around' "$work/daemon.log" | tail -n 2 | cut -d' ' -f4-
+grep -E 'text (around|from)|browser ext' "$work/daemon.log" | tail -n 2 | cut -d' ' -f4-
 check "the log says nothing of it" sh -c "! grep -q barbecue '$work/daemon.log'"
 
 reload 'screen = true'

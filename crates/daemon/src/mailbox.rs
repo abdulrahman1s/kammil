@@ -10,6 +10,8 @@ use anyhow::Result;
 use kammil_core::aids::Aid;
 use rustix::event::{EventfdFlags, eventfd};
 
+use crate::browser::Page;
+
 pub enum News {
     Answer {
         id: u64,
@@ -29,6 +31,8 @@ pub enum News {
         id: u64,
         text: String,
     },
+    /// The same from the browser extension.
+    Page(Page),
     /// The settings file changed.
     Reload,
     ReloadKeys,

@@ -59,7 +59,7 @@ pub fn page(store: &Store) -> gtk::Widget {
     ));
     context.add(&ui::switch(
         "Text around the field",
-        "Such as the message you are answering. Never passwords or other fields. Chromium and Brave share it only when started with --force-renderer-accessibility=complete",
+        "Such as the message you are answering. Never passwords or other fields. Chromium and Brave need Kammil's extension or a flag, see the installation guide",
         config.context.screen,
         set(|c, on| c.context.screen = on),
     ));

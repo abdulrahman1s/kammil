@@ -94,8 +94,9 @@ on, it shows nothing instead of a wrong guess.
 | Zed, Ghostty | no: they do not share their text |
 | Apps running through XWayland | no |
 
-Chromium and Brave share the text around the field only when they are started
-with `--force-renderer-accessibility=complete`. GTK apps and Firefox need nothing.
+For the text around the field, Chromium and Brave need either a
+[small extension](docs/install.md#chromium-and-brave) or to be started with
+`--force-renderer-accessibility=complete`. GTK apps and Firefox need nothing.
 
 Only one input method can run at a time, so it does not run beside fcitx5 or IBus.
 
