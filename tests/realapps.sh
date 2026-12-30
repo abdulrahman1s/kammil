@@ -16,6 +16,12 @@ expect() { # NAME WANTED: the page puts what a field contains into its title
     && echo "ok   $1" || { echo "FAIL $1: wanted '$wanted', got '$([ "$app" = editor ] && cat "$home/note.txt" || title)'"; failed=1; }
 }
 vkey() { outer "$bin/vkey" --delay 60 "$@"; sleep 0.3; }
+undone() { # NAME WANTED PLAIN: Backspace took back a phrase
+  # Firefox does not always tell about its text. Then Backspace has to be a plain
+  # one, as it is not known what would be deleted.
+  if [ "$app" = firefox ] && wait_for 1 says "$3$suffix" 2>/dev/null; then echo "ok   $1 (one letter)"; return 1; fi
+  expect "$1" "$2"
+}
 
 mkdir -p "$home/.config/kammil"
 printf '[replacements]\nomw = "On my way!"\nsig = "Dear {cursor},\\nbye"\n' > "$home/.config/kammil/config.toml"
@@ -55,8 +61,10 @@ vkey 'r'; vkey '`'; expect "everything" "${f}Hello and mor and more words"
 vkey ' omw'; vkey '<Tab>'
 # In the editor, Ctrl+S to look at the text would end the chance to undo.
 [ "$app" = editor ] || expect "a shortcut" "${f}Hello and mor and more words On my way!"
-vkey '<Backspace>'; expect "is taken back" "${f}Hello and mor and more words omw"
-vkey '<Backspace>'; vkey 'w'; vkey '<Tab>'; expect "and offered again" "${f}Hello and mor and more words On my way!"
+vkey '<Backspace>'
+if undone "is taken back" "${f}Hello and mor and more words omw" "${f}Hello and mor and more words On my way"; then
+  vkey '<Backspace>'; vkey 'w'; vkey '<Tab>'; expect "and offered again" "${f}Hello and mor and more words On my way!"
+else vkey '!'; fi
 vkey '<Esc>' ' ok<Shift+Left><Shift+Left>'; expect "after Esc" "${f}Hello and mor and more words On my way! ok"
 # Two lines, with the caret in the first. A title shows a new line as a space.
 [ "$app" = editor ] && nl=$'\n' || nl=' '
@@ -66,7 +74,7 @@ if [ "$app" != editor ]; then
   # From field to field. The page keeps Tab for that, as no hint shows now.
   vkey '<Right><Tab>'; sleep 5; vkey 'Rich'; vkey '<Tab>'; expect "formatted text" "e:Rich and"
   vkey ' omw'; vkey '<Tab>'; expect "a shortcut in it" "e:Rich and On my way!"
-  vkey '<Backspace>'; expect "taken back" "e:Rich and omw"
+  vkey '<Backspace>'; undone "taken back" "e:Rich and omw" "e:Rich and On my way"
   vkey '<Ctrl+a>' 'sig'; vkey '<Tab>'; vkey 'Omar'; expect "a caret inside two lines there" "e:Dear Omar, bye"
   hints() { grep -c 'hint shown' "$work/daemon.log"; }
   vkey '<Esc>'; vkey '<Tab>'; n=$(hints); vkey 'hunter2'; expect "a password" "p:hunter2"

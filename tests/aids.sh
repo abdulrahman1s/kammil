@@ -38,7 +38,8 @@ vkey ' :smil'; sleep 0.2; vkey '<Down>'; sleep 0.1; vkey '<Down>'; shot emoji-se
 sleep 0.4; got=$(cat "$work/text"); rest=${got#I will receive it 🎉 }
 [ "$rest" != "$got" ] && [ -n "$rest" ] && [[ $rest != *:* ]] && echo "ok   arrow keys choose ($rest)" || { echo "FAIL arrow keys: '$got'"; failed=1; }
 # Typos close together, and one that is found later.
-vkey '<Ctrl+a>' 'I will recive the lettr '; sleep 0.3; vkey '<Tab>'; expect "a second mistake is corrected too" "I will recive the letter "
+n=$(grep -c 'spelling.*useful=true' "$work/daemon.log"); vkey '<Ctrl+a>' 'I will recive the lettr '
+wait_for 5 sh -c "[ \$(grep -c 'spelling.*useful=true' '$work/daemon.log') -ge $((n + 2)) ]"; sleep 0.2; vkey '<Tab>'; expect "a second mistake is corrected too" "I will recive the letter "
 vkey '<Ctrl+a>' 'I recieve it'; sleep 0.2; vkey '<Backspace><Backspace>'; sleep 0.3; vkey '<Tab>'; expect "going back to a mistake" "I receive "
 # The user's own shortcuts.
 vkey '<Ctrl+a>' 'ok omw'; shot shortcut; vkey '<Tab>'; expect "Tab takes the phrase of a shortcut" "ok On my way!"

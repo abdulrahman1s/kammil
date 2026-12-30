@@ -103,6 +103,8 @@ pub struct Response {
 const PAUSE: Duration = Duration::from_secs(5);
 /// For this long after a replacement, Backspace takes it back.
 const UNDO: Duration = Duration::from_secs(10);
+/// How long an app may take to handle a key.
+const ANSWER: Duration = Duration::from_secs(1);
 
 /// What Backspace takes back.
 #[derive(Debug)]
@@ -111,6 +113,8 @@ struct Undo {
     tail: String,
     old: String,
     until: Instant,
+    /// The app got the Backspace, and will tell until then what is left.
+    pressed: Option<Instant>,
 }
 
 /// Decides what to show, insert and ask for. It performs nothing itself.
@@ -174,6 +178,9 @@ impl Controller {
             }
             if self.stale.as_deref() == Some(new.before.as_str()) {
                 self.field = Some(old.clone());
+                return actions;
+            }
+            if self.finish_undo(old, &new, now, &mut actions) {
                 return actions;
             }
             let same_place = new.selected.is_empty() && old.after == new.after;
@@ -297,7 +304,7 @@ impl Controller {
         let fits = kind != Kind::Words && self.before().ends_with(&old);
         self.replace(if fits { old.len() } else { 0 }, 0, &text, &tail, &mut actions);
         if matches!(kind, Kind::Typo | Kind::Phrase) {
-            self.undo = Some(Undo { text, tail: tail.clone(), old, until: now + UNDO });
+            self.undo = Some(Undo { text, tail: tail.clone(), old, until: now + UNDO, pressed: None });
         }
         // The caret has yet to go where a hint would be.
         if tail.is_empty() {
@@ -328,17 +335,43 @@ impl Controller {
         if is_modifier(key.sym) {
             return None;
         }
-        let Undo { text, tail, old, until } = self.undo.take()?;
+        let undo = self.undo.take()?;
         let field = self.field.as_ref()?;
-        let there = field.selected.is_empty() && field.before.ends_with(&text) && field.after.starts_with(&tail);
-        if key != BACKSPACE || now > until || !there {
+        let there =
+            field.selected.is_empty() && field.before.ends_with(&undo.text) && field.after.starts_with(&undo.tail);
+        if key != BACKSPACE || now > undo.until || undo.pressed.is_some() || !there {
             return None;
         }
         let mut actions = Vec::new();
-        self.replace(text.len(), tail.len(), &old, "", &mut actions);
+        if self.stale.is_some() {
+            // The app has not told about the insertion, and would count what it
+            // is to delete in its older text (Firefox 161). A key makes it tell.
+            self.undo = Some(Undo { pressed: Some(now + ANSWER), ..undo });
+            self.drop_hint(&mut actions);
+            return Some(Response { consumed: false, actions });
+        }
+        self.take_back(undo.text.len(), &undo, &mut actions);
+        Some(Response { consumed: true, actions })
+    }
+
+    /// The app has handled a Backspace that was to undo: the rest goes, too.
+    fn finish_undo(&mut self, old: &Field, new: &Field, now: Instant, actions: &mut Vec<Action>) -> bool {
+        let Some(undo) = self.undo.take_if(|undo| undo.pressed.is_some()) else { return false };
+        let start = old.before.len().saturating_sub(undo.text.len());
+        let there = old.before.starts_with(&new.before) && new.selected.is_empty() && new.after == old.after;
+        if undo.pressed.is_none_or(|until| now > until) || !there || new.before.len() < start {
+            return false;
+        }
+        self.field = Some(new.clone());
+        self.take_back(new.before.len() - start, &undo, actions);
+        true
+    }
+
+    /// `bytes` is how much of the insertion is still before the caret.
+    fn take_back(&mut self, bytes: usize, undo: &Undo, actions: &mut Vec<Action>) {
+        self.replace(bytes, undo.tail.len(), &undo.old, "", actions);
         // It was wanted like this, so nothing is offered for it.
         self.last_id += 1;
-        Some(Response { consumed: true, actions })
     }
 
     /// The app gets this key. If it changes more than the end of the text, what
@@ -711,6 +744,16 @@ mod tests {
         };
         let mut c = taken("On my way!");
         assert_eq!(c.on_key(shift, now), Response::default());
+        // Firefox may not have told about the phrase yet.
+        assert_eq!(c.on_key(BACKSPACE, now), Response { consumed: false, actions: vec![Action::Cancel] });
+        assert_eq!(c.on_field(field("ok omw"), now), [], "still the old text");
+        assert_eq!(c.on_field(field("ok On my way"), now), [replace(9, "omw")]);
+        assert_eq!(c.on_field(field("ok On my way"), now), []);
+        assert_eq!(c.on_field(field("ok omw"), now), []);
+        assert_ne!(c.on_field(field("ok omw o"), now), [], "typing goes on");
+
+        let mut c = taken("On my way!");
+        c.on_field(field("ok On my way!"), now);
         // Also with a new hint on the screen.
         assert_eq!(c.on_completion(2, " Wait"), [Action::Show(" Wait".into())]);
         let r = c.on_key(BACKSPACE, now);

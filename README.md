@@ -46,7 +46,7 @@ as the message you are answering. Its hints then fit the conversation.
 | <kbd>`</kbd> or <kbd>Shift</kbd>+<kbd>Tab</kbd> | takes the whole hint |
 | <kbd>↑</kbd> <kbd>↓</kbd> or the mouse | choose from a list |
 | <kbd>1</kbd> … <kbd>5</kbd> | swap the selected word |
-| <kbd>Backspace</kbd> | right after a correction or a phrase: brings back what you typed |
+| <kbd>Backspace</kbd> | right after a correction or a phrase: brings back what you typed (Firefox may just erase a letter) |
 | <kbd>Esc</kbd> | closes it and pauses for a few seconds |
 
 At any other time these keys do what they always do. Tab, ` and Esc can
