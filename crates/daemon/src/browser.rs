@@ -14,7 +14,7 @@ use tracing::{debug, warn};
 
 use crate::mailbox::{News, Sender};
 
-/// Also in browser/send.js.
+/// Also in browser/worker.js.
 const PORT: u16 = 41877;
 /// Follows from the key in browser/manifest.json. Browsers name the sender, so
 /// a web page cannot tell us anything.

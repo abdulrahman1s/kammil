@@ -110,7 +110,7 @@ jobs:
         run: nix develop .#apps -c tests/realapps.sh editor
       - name: Chromium
         if: ${{ !cancelled() }}
-        run: nix develop .#apps -c tests/realapps.sh chromium && nix develop .#apps -c tests/screen.sh chromium && nix develop .#apps -c tests/screen.sh extension
+        run: nix develop .#apps -c tests/realapps.sh chromium && nix develop .#apps -c tests/screen.sh chromium && nix develop .#apps -c tests/screen.sh extension && nix develop .#apps -c tests/sites.sh
       - name: Firefox
         if: ${{ !cancelled() }}
         run: nix develop .#apps -c tests/realapps.sh firefox && nix develop .#apps -c tests/screen.sh firefox

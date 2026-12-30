@@ -3,8 +3,13 @@
 # was allowed.
 #   nix develop -c tests/screen.sh [chat]
 #   nix develop .#apps -c tests/screen.sh firefox|chromium|extension
-cd "$(dirname "$0")/.." && . tests/desktop.sh
 app=${1:-chat}
+# The extension knows only one port. A Kammil in use has it already, so the test
+# gets a network of its own.
+if [ "$app" = extension ] && [ -z "$OWN_NETWORK" ] && (: < /dev/tcp/127.0.0.1/41877) 2> /dev/null; then
+  OWN_NETWORK=1 exec unshare --map-current-user --net --keep-caps sh -c 'ip link set lo up && exec "$@"' sh "$0" "$@"
+fi
+cd "$(dirname "$0")/.." && . tests/desktop.sh
 failed=0
 check() { local name=$1; shift; if "$@"; then echo "ok   $name"; else echo "FAIL $name"; failed=1; fi; }
 vkey() { outer "$bin/vkey" --delay 40 "$@"; }
@@ -50,12 +55,14 @@ check "switched on, programs are asked to share" wait_for 3 shared true
 
 cat > "$work/chat.html" <<'C'
 <!doctype html><meta charset=utf-8><title>Chat</title><body>
+<style>aside { position:fixed; top:0; height:100vh; width:180px } body { margin:0 200px }</style>
 <nav><a href=#>Home of the site</a></nav>
+<aside style="left:0"><p>Omar: from another chat</p></aside><aside style="right:0"><p>About this contact</p></aside>
 <p>Khaled: Are you coming to the <a href=#>barbecue</a> on Saturday?</p><p>Khaled: هات معاك التلج</p>
 <div hidden>A closed drawer</div><button>Attach a file</button>
 <input type=password value=hunter2><input value="4111 card number">
 <div style="height:3000px"></div><p>Far below the window</p>
-<textarea id=e style="position:fixed;bottom:30px;left:30px;width:600px;height:60px"></textarea>
+<textarea id=e style="position:fixed;bottom:30px;left:200px;right:200px;height:60px"></textarea>
 <script>e.focus()</script>
 C
 page=file://$work/chat.html
@@ -78,7 +85,7 @@ sleep 2
 vkey 'Hello'; sleep 0.7
 check "the message above the field is known" knows 'Are you coming to the barbecue on Saturday'
 check "Arabic too" knows 'هات معاك التلج'
-for secret in hunter2 4111 'A closed drawer' 'Attach a file' 'Home of the site' 'Far below'; do
+for secret in hunter2 4111 'A closed drawer' 'Attach a file' 'Home of the site' 'Far below' 'from another chat' 'About this contact'; do
   check "but not \"$secret\"" unknown "$secret"
 done
 check "the text itself is there once" [ "$(asked | grep -o '>Hello<' | wc -l)" = 1 ]

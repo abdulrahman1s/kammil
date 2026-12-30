@@ -1,14 +1,19 @@
 {
   "manifest_version": 3,
   "name": "Kammil",
-  "version": "1.0",
+  "version": "1.1",
   "description": "Gives Kammil on this computer the text around the field you write in, so that its hints fit.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA4YgUoHQhNOjg8S2qvNORmOKYkoiFQ/dZ6S7zflp3uxgPjKtuzGXfBSUiO7rEAJNMI8+Fpw8QQRgIVMkoF8fEV/+GhPrHyMu6Qn44ZUGxsBadUi4JbxUw9CVeTRLq0A/L+fzK1Sl8D+EmBgaaceigqgKIgKkbDXeS0nXRt/1J7+9KfCl5/3Qb7XWOfCPMz2A/Vj1ogv3iJiw6TaCKx3H2nb4mA2qpEJJmOq/bcrSjn7uyJ03IpIBw7jf1NxNZ26kEnrmBr09dm8C/caX0nzHS/PaGRPO0l81tnktxScPfVtRqV3+8bqGaPFrV2xmkOMtLdCqO2NVl3RvXdL/HsbNXgQIDAQAB",
+  "permissions": [
+    "scripting"
+  ],
   "host_permissions": [
-    "http://127.0.0.1/*"
+    "http://*/*",
+    "https://*/*",
+    "file:///*"
   ],
   "background": {
-    "service_worker": "send.js"
+    "service_worker": "worker.js"
   },
   "content_scripts": [
     {

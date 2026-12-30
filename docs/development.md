@@ -99,6 +99,11 @@ cannot be asked at all. `browser/` is an extension that sends the same text to
 and hears only that extension. Another program could take the port while Kammil is
 not running, and would then get that text.
 
+Both leave out what stands beside the field and is at least half as tall as the
+window, such as the list of all chats, and what is behind a dialog. The extension
+also sees windows that a page draws without calling them dialogs. `tests/sites.sh`
+tries it on the layouts of different kinds of sites.
+
 Programs share their text only while `IsEnabled` of `org.a11y.Status` is set. The
 daemon sets it, and takes it back when the switch is turned off.
 

@@ -197,6 +197,14 @@ async fn state(bus: &Connection, node: &Reference) -> Result<u64> {
     Ok(bits.iter().take(2).rev().fold(0, |all, part| all << 32 | u64::from(*part)))
 }
 
+async fn place(bus: &Connection, node: &Reference) -> Option<Area> {
+    /// Counted from the corner of the window.
+    const WINDOW: u32 = 1;
+    let reply = ask(bus, node, "org.a11y.atspi.Component", "GetExtents", &(WINDOW,)).await.ok()?;
+    let (left, _, width, height) = reply.body().deserialize::<(i32, i32, i32, i32)>().ok()?;
+    Some(Area { left, width, height })
+}
+
 const ACTIVE: u64 = 1 << 1;
 const EDITABLE: u64 = 1 << 7;
 const FOCUSED: u64 = 1 << 12;
@@ -205,6 +213,7 @@ const SHOWING: u64 = 1 << 25;
 const LINK: u32 = 88;
 const STATIC: u32 = 116;
 const LANDMARK: u32 = 110;
+const DIALOG: u32 = 16;
 const PASSWORD: u32 = 40;
 const TEXT: u32 = 61;
 const ENTRY: u32 = 79;
@@ -223,6 +232,25 @@ struct Node {
     text: String,
     /// The outermost document that it is in.
     document: Option<usize>,
+    /// Only known of the field and of what has something in it.
+    place: Option<Area>,
+}
+
+/// In the window.
+#[derive(Clone, Copy, Debug)]
+struct Area {
+    left: i32,
+    width: i32,
+    height: i32,
+}
+
+impl Area {
+    /// Beside the field stand other things than what is being answered, such as
+    /// the list of all chats. A label beside it is not as tall.
+    fn beside(self, field: Self, window: Self) -> bool {
+        let apart = self.left + self.width <= field.left + 2 || self.left >= field.left + field.width - 2;
+        apart && self.width > 0 && self.height >= window.height / 2
+    }
 }
 
 impl Node {
@@ -327,10 +355,17 @@ async fn load(
     let (role, state) = tokio::try_join!(role, state(bus, reference))?;
     let document = above.or(DOCUMENTS.contains(&role).then_some(at));
     let mut node = Node { role, state, document, ..Default::default() };
-    if node.field() || node.closed() {
+    if node.field() {
+        node.place = place(bus, reference).await;
+        return Ok((node, Vec::new()));
+    }
+    if node.closed() {
         return Ok((node, Vec::new()));
     }
     let inside = children(bus, reference).await?;
+    if !inside.is_empty() {
+        node.place = place(bus, reference).await;
+    }
     if state & SHOWING != 0 {
         node.text = text(bus, reference).await;
         if node.text.is_empty() && inside.is_empty() {
@@ -347,9 +382,15 @@ fn around(nodes: &[Node]) -> Option<String> {
     if nodes[field].role == PASSWORD {
         return Some(String::new());
     }
-    let mut page = Page { nodes, field, lines: vec![String::new()], split: None };
-    // The tabs and bars around a page are not what is written about.
-    page.add(nodes[field].document.filter(|document| *document != field).unwrap_or(0));
+    // The tabs and bars around a page are not what is written about, nor is what
+    // is behind a dialog.
+    let above = above(nodes, field);
+    let document = nodes[field].document.filter(|document| *document != field);
+    let dialog = above.iter().copied().find(|at| nodes[*at].role == DIALOG);
+    // The page itself can be longer than the window.
+    let window = above.iter().rev().find_map(|at| nodes[*at].place);
+    let mut page = Page { nodes, field, window, lines: vec![String::new()], split: None };
+    page.add(dialog.or(document).unwrap_or(0));
     let split = page.split?;
     let tidy = |lines: &[String]| {
         let mut lines: Vec<String> = lines
@@ -367,6 +408,15 @@ fn around(nodes: &[Node]) -> Option<String> {
         kept.extend(within(tidy(&page.lines[split..]).iter(), LENGTH / 2));
     }
     Some(kept.join("\n"))
+}
+
+/// What the field is in, nearest first.
+fn above(nodes: &[Node], field: usize) -> Vec<usize> {
+    let mut parents = vec![None; nodes.len()];
+    for (at, node) in nodes.iter().enumerate() {
+        node.children.iter().for_each(|child| parents[*child] = Some(at));
+    }
+    std::iter::successors(parents[field], |at| parents[*at]).collect()
 }
 
 /// As many whole lines as fit. A very long first one is cut.
@@ -389,6 +439,7 @@ fn within<'a>(lines: impl Iterator<Item = &'a String>, mut room: usize) -> Vec<S
 struct Page<'a> {
     nodes: &'a [Node],
     field: usize,
+    window: Option<Area>,
     lines: Vec<String>,
     /// The first line after the field.
     split: Option<usize>,
@@ -400,6 +451,9 @@ impl Page<'_> {
         if at == self.field {
             self.end_line();
             self.split = Some(self.lines.len() - 1);
+            return;
+        }
+        if self.beside(at) {
             return;
         }
         // Firefox does not always say that something is for navigation.
@@ -436,6 +490,19 @@ impl Page<'_> {
         }
     }
 
+    fn beside(&self, at: usize) -> bool {
+        let (Some(place), Some(field), Some(window)) =
+            (self.nodes[at].place, self.nodes[self.field].place, self.window)
+        else {
+            return false;
+        };
+        place.beside(field, window) && !self.has_field(at)
+    }
+
+    fn has_field(&self, at: usize) -> bool {
+        at == self.field || self.nodes[at].children.iter().any(|child| self.has_field(*child))
+    }
+
     fn end_line(&mut self) {
         if self.lines.last().is_some_and(|line| !line.is_empty()) {
             self.lines.push(String::new());
@@ -461,7 +528,7 @@ mod tests {
     const WEB: u32 = 95;
 
     fn node(role: u32, text: &str, children: &[usize]) -> Node {
-        Node { role, state: SHOWING, children: children.into(), text: text.into(), document: None }
+        Node { role, state: SHOWING, children: children.into(), text: text.into(), ..Default::default() }
     }
 
     fn field(role: u32) -> Node {
@@ -518,6 +585,35 @@ mod tests {
         assert!(seen.chars().count() <= LENGTH + 50);
         let nodes = [node(0, "", &[1, 2]), node(SECTION, &"ل".repeat(5000), &[]), field(ENTRY)];
         assert_eq!(around(&nodes).unwrap().chars().count(), LENGTH);
+    }
+
+    #[test]
+    fn columns_beside_the_field_are_left_out() {
+        let place = |left, width, height| Some(Area { left, width, height });
+        let nodes = |list_height| {
+            [
+                Node { place: place(0, 1000, 800), ..node(0, "", &[1, 3, 5]) },
+                Node { place: place(0, 300, list_height), ..node(SECTION, "\u{fffc}", &[2]) },
+                node(PARAGRAPH, "Omar: secret", &[]),
+                Node { place: place(300, 700, 700), ..node(SECTION, "\u{fffc}", &[4]) },
+                node(PARAGRAPH, "Are you coming?", &[]),
+                Node { place: place(350, 600, 40), ..field(ENTRY) },
+            ]
+        };
+        assert_eq!(around(&nodes(800)).unwrap(), "Are you coming?");
+        assert_eq!(around(&nodes(40)).unwrap(), "Omar: secret\nAre you coming?", "a label");
+    }
+
+    #[test]
+    fn nothing_from_behind_a_dialog() {
+        let nodes = [
+            node(0, "", &[1, 2]),
+            node(SECTION, "Behind", &[]),
+            node(DIALOG, "", &[3, 4]),
+            node(PARAGRAPH, "Your answer to Khaled", &[]),
+            field(ENTRY),
+        ];
+        assert_eq!(around(&nodes).unwrap(), "Your answer to Khaled");
     }
 
     #[test]

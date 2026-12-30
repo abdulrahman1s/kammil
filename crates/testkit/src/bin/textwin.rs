@@ -56,5 +56,11 @@ fn chat(field: &gtk::Widget) -> gtk::Widget {
     page.append(&password);
     page.append(&other);
     page.append(field);
-    page.upcast()
+    page.set_hexpand(true);
+    let list = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    list.append(&gtk::Label::new(Some("Omar: from another chat")));
+    let window = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    window.append(&list);
+    window.append(&page);
+    window.upcast()
 }
