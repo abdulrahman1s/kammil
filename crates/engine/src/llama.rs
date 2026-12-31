@@ -11,6 +11,7 @@ use serde_json::json;
 use tokio::{
     process::{Child, Command},
     sync::Mutex,
+    task::JoinSet,
 };
 use tracing::info;
 
@@ -34,7 +35,15 @@ pub struct LlamaConfig {
 pub struct Llama {
     config: LlamaConfig,
     client: reqwest::Client,
-    server: Mutex<Option<Server>>,
+    server: Mutex<Slot>,
+}
+
+#[derive(Default)]
+struct Slot {
+    server: Option<Server>,
+    /// At most one. A task of its own, as every key press drops the request
+    /// that waits for it, and starting over each time would never end.
+    loading: JoinSet<Result<Server>>,
 }
 
 struct Server {
@@ -105,7 +114,7 @@ impl Llama {
     pub fn new(config: LlamaConfig) -> Result<Self> {
         // Never through a proxy: this only talks to our own process.
         let client = reqwest::Client::builder().no_proxy().build()?;
-        Ok(Self { config, client, server: Mutex::new(None) })
+        Ok(Self { config, client, server: Mutex::default() })
     }
 
     /// Starts the server if needed; returns once the model is loaded.
@@ -115,10 +124,14 @@ impl Llama {
 
     /// Stops the server if it was not used lately.
     pub async fn rest(&self) {
-        let mut server = self.server.lock().await;
-        if server.as_ref().is_some_and(|s| s.used.elapsed() >= self.config.idle) {
+        let mut slot = self.server.lock().await;
+        // It may have loaded after the last request for it was dropped.
+        if let Some(Ok(Ok(server))) = slot.loading.try_join_next() {
+            slot.server = Some(server);
+        }
+        if slot.server.as_ref().is_some_and(|s| s.used.elapsed() >= self.config.idle) {
             info!("unloading the model");
-            *server = None; // kills it
+            slot.server = None; // kills it
         }
     }
 
@@ -219,78 +232,81 @@ impl Llama {
 
     async fn address(&self) -> Result<(String, String, bool)> {
         let mut slot = self.server.lock().await;
-        if let Some(server) = slot.as_mut() {
+        if let Some(server) = slot.server.as_mut() {
             if server.child.try_wait()?.is_none() {
                 server.used = Instant::now();
                 return Ok((server.url.clone(), server.key.clone(), server.fills_in));
             }
-            *slot = None;
+            slot.server = None;
         }
-        let server = self.start().await?;
+        if slot.loading.is_empty() {
+            slot.loading.spawn(start(self.config.clone(), self.client.clone()));
+        }
+        let server = slot.loading.join_next().await.context("nothing loads")???;
         let address = (server.url.clone(), server.key.clone(), server.fills_in);
-        *slot = Some(server);
+        slot.server = Some(server);
         Ok(address)
     }
+}
 
-    async fn start(&self) -> Result<Server> {
-        let started = Instant::now();
-        let port = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
-        // Other users of this computer can reach the port, so it needs a key.
-        let mut random = [0u8; 16];
-        std::io::Read::read_exact(&mut std::fs::File::open("/dev/urandom")?, &mut random)?;
-        let key: String = random.iter().map(|b| format!("{b:02x}")).collect();
+async fn start(config: LlamaConfig, client: reqwest::Client) -> Result<Server> {
+    let started = Instant::now();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+    // Other users of this computer can reach the port, so it needs a key.
+    let mut random = [0u8; 16];
+    std::io::Read::read_exact(&mut std::fs::File::open("/dev/urandom")?, &mut random)?;
+    let key: String = random.iter().map(|b| format!("{b:02x}")).collect();
 
-        let mut command = Command::new(&self.config.program);
-        command
-            .arg("--model")
-            .arg(&self.config.model)
-            .args(["--host", "127.0.0.1", "--port", &port.to_string()])
-            .args(["--ctx-size", "4096", "--parallel", "1", "--n-gpu-layers", "99", "--no-webui"])
-            // It would keep up to 8 GB of old texts in memory, for little: ours are short.
-            .args(["--cache-ram", "0", "--ctx-checkpoints", "4"])
-            .env("LLAMA_API_KEY", &key) // not an argument: those are public
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true);
-        // SAFETY: only makes one system call.
-        unsafe {
-            command.pre_exec(|| {
-                // Also when we end in any other way. It has nothing to save, and
-                // can take very long to stop when only asked to.
-                rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::KILL))?;
-                Ok(())
-            });
-        }
-        let mut child = command.spawn().with_context(|| format!("starting {}", self.config.program.display()))?;
-        let url = format!("http://127.0.0.1:{port}");
-        loop {
-            if let Some(status) = child.try_wait()? {
-                bail!("llama-server stopped while loading the model ({status})");
-            }
-            if started.elapsed() > Duration::from_secs(120) {
-                bail!("the model took too long to load");
-            }
-            let health = self.client.get(format!("{url}/health")).timeout(Duration::from_secs(2));
-            if health.send().await.is_ok_and(|r| r.status().is_success()) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        // Models without these marks read them as several pieces of text.
-        let body = json!({ "content": FILL_IN[0], "parse_special": true });
-        let tokens = self.client.post(format!("{url}/tokenize")).bearer_auth(&key).json(&body).send().await?;
-        let tokens: serde_json::Value = tokens.json().await?;
-        let fills_in = tokens["tokens"].as_array().is_some_and(|t| t.len() == 1);
-        // The graphics driver compiles its programs when a kind of work first
-        // comes up, which takes seconds. Better now than under the user's hands.
-        for words in [1, 12, 50, 300] {
-            let body = json!({ "prompt": "word ".repeat(words), "n_predict": 2, "cache_prompt": false });
-            self.client.post(format!("{url}/completion")).bearer_auth(&key).json(&body).send().await?.bytes().await?;
-        }
-        info!(fills_in, seconds = started.elapsed().as_secs_f32(), "model loaded");
-        Ok(Server { child, url, key, fills_in, used: Instant::now() })
+    let mut command = Command::new(&config.program);
+    command
+        .arg("--model")
+        .arg(&config.model)
+        .args(["--host", "127.0.0.1", "--port", &port.to_string()])
+        .args(["--ctx-size", "4096", "--parallel", "1", "--n-gpu-layers", "99", "--no-webui"])
+        // It would keep up to 8 GB of old texts in memory, for little: ours are short.
+        .args(["--cache-ram", "0", "--ctx-checkpoints", "4"])
+        .env("LLAMA_API_KEY", &key) // not an argument: those are public
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    // SAFETY: only makes one system call.
+    unsafe {
+        command.pre_exec(|| {
+            // Also when we end in any other way. It has nothing to save, and
+            // can take very long to stop when only asked to.
+            rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::KILL))?;
+            Ok(())
+        });
     }
+    let mut child = command.spawn().with_context(|| format!("starting {}", config.program.display()))?;
+    let url = format!("http://127.0.0.1:{port}");
+    loop {
+        if let Some(status) = child.try_wait()? {
+            bail!("llama-server stopped while loading the model ({status})");
+        }
+        if started.elapsed() > Duration::from_secs(120) {
+            bail!("the model took too long to load");
+        }
+        let health = client.get(format!("{url}/health")).timeout(Duration::from_secs(2));
+        if health.send().await.is_ok_and(|r| r.status().is_success()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // Models without these marks read them as several pieces of text.
+    let body = json!({ "content": FILL_IN[0], "parse_special": true });
+    let tokens = client.post(format!("{url}/tokenize")).bearer_auth(&key).json(&body).send().await?;
+    let tokens: serde_json::Value = tokens.json().await?;
+    let fills_in = tokens["tokens"].as_array().is_some_and(|t| t.len() == 1);
+    // The graphics driver compiles its programs when a kind of work first
+    // comes up, which takes seconds. Better now than under the user's hands.
+    for words in [1, 12, 50, 300] {
+        let body = json!({ "prompt": "word ".repeat(words), "n_predict": 2, "cache_prompt": false });
+        client.post(format!("{url}/completion")).bearer_auth(&key).json(&body).send().await?.bytes().await?;
+    }
+    info!(fills_in, seconds = started.elapsed().as_secs_f32(), "model loaded");
+    Ok(Server { child, url, key, fills_in, used: Instant::now() })
 }
 
 #[cfg(test)]
