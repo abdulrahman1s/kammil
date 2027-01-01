@@ -1,6 +1,6 @@
 # Installing Kammil
 
-You need a 64-bit PC (x86-64) and [niri](https://github.com/YaLTeR/niri). Kammil
+You need a 64-bit PC (x86-64 or ARM; no ARM package for Arch Linux) and [niri](https://github.com/YaLTeR/niri). Kammil
 is an input method, and only one can run at a time: turn off fcitx5 and IBus.
 
 1. [Install the package](#1-the-package) for your distro
@@ -29,21 +29,21 @@ page, or with the [GitHub CLI](https://cli.github.com) as below.
 **Debian and Ubuntu**
 
 ```sh
-gh release download -R abdulrahman1s/kammil -p '*debian-13*'   # or '*ubuntu-26.04*'
+gh release download -R abdulrahman1s/kammil -p "*debian-13-$(uname -m)*"   # or "*ubuntu-26.04-$(uname -m)*"
 sudo apt install ./kammil-*.deb
 ```
 
 **Fedora**
 
 ```sh
-gh release download -R abdulrahman1s/kammil -p "*fedora-$(rpm -E %fedora)*"
+gh release download -R abdulrahman1s/kammil -p "*fedora-$(rpm -E %fedora)-$(uname -m)*"
 sudo dnf install ./kammil-*.rpm
 ```
 
 **openSUSE Tumbleweed**
 
 ```sh
-gh release download -R abdulrahman1s/kammil -p '*opensuse*'
+gh release download -R abdulrahman1s/kammil -p "*opensuse*$(uname -m)*"
 sudo zypper install --allow-unsigned-rpm ./kammil-*.rpm
 ```
 
@@ -67,7 +67,7 @@ Its own builds run on every distro here and use any graphics card with Vulkan.
 
 ```sh
 mkdir -p ~/.local/share/llama.cpp ~/.local/bin
-curl -fL https://github.com/ggml-org/llama.cpp/releases/download/b13804/llama-b13804-bin-ubuntu-vulkan-x64.tar.gz |
+curl -fL https://github.com/ggml-org/llama.cpp/releases/download/b13804/llama-b13804-bin-ubuntu-vulkan-x64.tar.gz |   # on ARM: -arm64 instead of -x64
   tar -xz -C ~/.local/share/llama.cpp --strip-components=1
 ln -sf ~/.local/share/llama.cpp/llama-server ~/.local/bin/
 ~/.local/bin/llama-server --list-devices

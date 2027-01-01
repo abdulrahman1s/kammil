@@ -1,7 +1,7 @@
 # One description for deb, rpm and Arch packages. packaging/build fills in the
 # variables and the libraries that the programs were linked against.
 name: kammil
-arch: amd64
+arch: ${ARCH}
 platform: linux
 version: ${VERSION}
 release: ${RELEASE}

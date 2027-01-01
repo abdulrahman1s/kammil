@@ -5,7 +5,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . /etc/os-release
 cargo build --release --locked -p kammil-daemon -p kammil-app
-export VERSION BIN=target/release RELEASE=1
+export VERSION BIN=target/release RELEASE=1 ARCH
+# What nfpm calls it; it turns this into each format's own name.
+case $(uname -m) in
+  x86_64) ARCH=amd64 ;;
+  aarch64) ARCH=arm64 ;;
+  *) echo "unknown processor: $(uname -m)" >&2; exit 1 ;;
+esac
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 programs=("$BIN/kammil-daemon" "$BIN/kammil-app")
 recommends=()
@@ -37,4 +43,4 @@ cat "$config"
 mkdir -p dist
 # Rolling distros have a date here, or nothing.
 case ${VERSION_ID:-} in "" | 20??*) name=$ID ;; *) name=$ID-$VERSION_ID ;; esac
-nfpm package -f "$config" -p $format -t "dist/kammil-$VERSION-$name-x86_64.$end"
+nfpm package -f "$config" -p $format -t "dist/kammil-$VERSION-$name-$(uname -m).$end"
